@@ -1,0 +1,1451 @@
+diff -ruN a/vendor/lemon-studio/citrus/src/editor.rs b/vendor/lemon-studio/citrus/src/editor.rs
+--- a/vendor/lemon-studio/citrus/src/editor.rs
++++ b/vendor/lemon-studio/citrus/src/editor.rs
+@@ -2562,6 +2562,9 @@
+     #[test]
+     fn curve_view_edits_points() {
+         let mut l = logic();
++        // Honeydew (vendored change, #180): a fresh envelope is flat at 1 (`Articulator::neutral`); this one starts at
++        // 0, so that the segment bent below rises.
++        l.st.modules[0].arts[OP_VOLUME].env.points[0].level = 0.0;
+         l.view.page = 1;
+         paint(&mut l);
+         let env = |l: &Logic| saved(l).modules[0].arts[OP_VOLUME].env.clone();
+diff -ruN a/vendor/lemon-studio/citrus/src/state.rs b/vendor/lemon-studio/citrus/src/state.rs
+--- a/vendor/lemon-studio/citrus/src/state.rs
++++ b/vendor/lemon-studio/citrus/src/state.rs
+@@ -81,7 +81,15 @@
+             c.prepare();
+             c
+         };
+-        Articulator { maps: std::array::from_fn(|_| map()), ..Articulator::default() }
++        let mut art = Articulator { maps: std::array::from_fn(|_| map()), ..Articulator::default() };
++        // Honeydew (vendored change, #180): a product articulator's envelope is flat at 1 and its amount 1, so that
++        // switching it on takes no part until it is shaped (both were 0, which left an operator's volume silent).
++        if level == 1.0 {
++            art.env_amount = 1.0;
++            art.env.points[0].level = 1.0;
++            art.env.prepare();
++        }
++        art
+     }
+ }
+ 
+diff -ruN a/vendor/lemon-studio/lemon-delay/src/editor.rs b/vendor/lemon-studio/lemon-delay/src/editor.rs
+--- a/vendor/lemon-studio/lemon-delay/src/editor.rs
++++ b/vendor/lemon-studio/lemon-delay/src/editor.rs
+@@ -367,7 +367,8 @@
+                 let mut m = MenuDef::new(MenuStyle::Context);
+                 m.head("Lemon Delay", Cmd::None);
+                 m.add(MenuItem::item(&format!("Version {}", env!("CARGO_PKG_VERSION"))).enabled(false), Cmd::None);
+-                m.add(MenuItem::item("Lemon Studio's recreation of Fruity Delay 3").enabled(false), Cmd::None);
++                // Honeydew (vendored change): no other maker's product names in the app.
++                m.add(MenuItem::item("Lemon Studio's stereo delay").enabled(false), Cmd::None);
+                 m
+             }
+         }
+diff -ruN a/vendor/lemon-studio/lemon-drum-sampler/src/dsp.rs b/vendor/lemon-studio/lemon-drum-sampler/src/dsp.rs
+--- a/vendor/lemon-studio/lemon-drum-sampler/src/dsp.rs
++++ b/vendor/lemon-studio/lemon-drum-sampler/src/dsp.rs
+@@ -159,13 +159,12 @@
+ /// The layers of `pad` that hold note velocity `v` (the host's 0..128): `lo <= v < hi`, and a range up to 127 holds
+ /// every velocity from its low end (measured: 0–63 / 64–127 sounds neither layer at 63; 10–20 sounds at 10, not at
+ /// 20; 64–127 sounds at 127 and 128). Every layer that holds it plays.
+-pub fn layers_for(pad: &PadKit, v: i32) -> Vec<usize> {
+-    (0..pad.layers.len())
+-        .filter(|&j| {
+-            let l = &pad.layers[j];
+-            l.sample.is_some() && l.lo <= v && (v < l.hi || l.hi >= 127)
+-        })
+-        .collect()
++// Honeydew (vendored change): the layers as an iterator, with no list made on the audio thread.
++pub fn layers_for(pad: &PadKit, v: i32) -> impl Iterator<Item = usize> + '_ {
++    (0..pad.layers.len()).filter(move |&j| {
++        let l = &pad.layers[j];
++        l.sample.is_some() && l.lo <= v && (v < l.hi || l.hi >= 127)
++    })
+ }
+ 
+ /// A host note still sounding: its own voice id across the layers, its key and host id, and the layers still playing it.
+@@ -192,7 +191,8 @@
+ 
+ impl Engine {
+     pub fn new(rate: f32) -> Self {
+-        Engine { rate: rate.max(1.0), kit: None, voices: Vec::new(), blocks: Vec::new(), turn: Vec::new(), live: Vec::new(), next_id: 0, ended: Vec::new() }
++        // Honeydew (vendored change): room for the notes made here, not on the audio thread.
++        Engine { rate: rate.max(1.0), kit: None, voices: Vec::new(), blocks: Vec::new(), turn: Vec::new(), live: Vec::with_capacity(256), next_id: 0, ended: Vec::with_capacity(256) }
+     }
+ 
+     pub fn set_rate(&mut self, rate: f32) {
+@@ -246,8 +246,9 @@
+     }
+ 
+     /// Host voices that ended since the last call (key, host voice id).
+-    pub fn take_ended(&mut self) -> Vec<(u8, Option<i32>)> {
+-        std::mem::take(&mut self.ended)
++    // Honeydew (vendored change): drained, so that the list keeps its room (the audio thread's).
++    pub fn take_ended(&mut self) -> std::vec::Drain<'_, (u8, Option<i32>)> {
++        self.ended.drain(..)
+     }
+ 
+     /// A note: every pad on `key` plays; keys without a pad are silent (and their note ends at once).
+@@ -278,14 +279,13 @@
+                     }
+                 }
+             }
+-            let mut layers = layers_for(pad, v128);
+-            if pad.take_turns && layers.len() > 1 {
+-                let n = layers.len();
+-                let pick = layers[self.turn[p] % n];
++            let n = layers_for(pad, v128).count();
++            let mut pick = None;
++            if pad.take_turns && n > 1 {
++                pick = layers_for(pad, v128).nth(self.turn[p] % n);
+                 self.turn[p] = (self.turn[p] + 1) % n;
+-                layers = vec![pick];
+             }
+-            for j in layers {
++            for j in layers_for(pad, v128).filter(|&j| pick.is_none_or(|k| k == j)) {
+                 let l = &pad.layers[j];
+                 let (v, b) = (&mut self.voices[p][j], &self.blocks[p][j]);
+                 let (pan, g) = pan_pair(pad.pan, l.pan);
+@@ -358,7 +358,7 @@
+         let mut e = Engine::new(44100.0);
+         e.set_kit(Some(kit()));
+         e.note_on(60, 1.0, Some(7));
+-        assert_eq!(e.take_ended(), [(60, Some(7))], "no pad on C5: the note ends at once");
++        assert_eq!(e.take_ended().collect::<Vec<_>>(), [(60, Some(7))], "no pad on C5: the note ends at once");
+         assert!(peak(&mut e, 512) == 0.0);
+         e.note_on(36, 100.0 / 127.0, Some(8));
+         let p = peak(&mut e, 512);
+@@ -368,7 +368,7 @@
+             peak(&mut e, 512);
+         }
+         assert!(!e.has_voices());
+-        assert_eq!(e.take_ended(), [(36, Some(8))]);
++        assert_eq!(e.take_ended().collect::<Vec<_>>(), [(36, Some(8))]);
+     }
+ 
+     #[test]
+@@ -383,7 +383,7 @@
+         assert!(soft > 0.0 && hard > 4.0 * soft, "{soft} {hard}");
+         // Soft 0–63, hard 64–127: 63 is in neither (the high end is not held), 127 and 128 in the hard one.
+         let k = kit();
+-        let at = |v| layers_for(&k.pads[0], v);
++        let at = |v| layers_for(&k.pads[0], v).collect::<Vec<_>>();
+         assert_eq!((at(0), at(62), at(63), at(64), at(127), at(128)), (vec![0], vec![0], vec![], vec![1], vec![1], vec![1]));
+     }
+ 
+@@ -408,7 +408,7 @@
+             peak(&mut e, 256);
+         }
+         // The open hat ended (cut); the kick and the closed hat play on.
+-        assert_eq!(e.take_ended(), [(46, Some(1))]);
++        assert_eq!(e.take_ended().collect::<Vec<_>>(), [(46, Some(1))]);
+     }
+ 
+     #[test]
+diff -ruN a/vendor/lemon-studio/lemon-drum-sampler/src/lib.rs b/vendor/lemon-studio/lemon-drum-sampler/src/lib.rs
+--- a/vendor/lemon-studio/lemon-drum-sampler/src/lib.rs
++++ b/vendor/lemon-studio/lemon-drum-sampler/src/lib.rs
+@@ -206,7 +206,6 @@
+             return ProcessStatus::Normal;
+         }
+         let mut at = 0;
+-        let mut ended = Vec::new();
+         while let Some(ev) = ctx.next_event() {
+             let t = (ev.timing() as usize).min(len);
+             if t > at {
+@@ -219,16 +218,15 @@
+                 NoteEvent::Choke { .. } | NoteEvent::MidiCC { cc: 120 | 123, .. } => self.engine.all_off(),
+                 _ => {}
+             }
+-            ended.extend(self.engine.take_ended());
+         }
+         if at < len {
+             let (left, right) = out.split_at_mut(1);
+             self.engine.render(&mut left[0][at..len], &mut right[0][at..len]);
+         }
+-        ended.extend(self.engine.take_ended());
+         // Voice ends go back to the host, at the end of the block (spec: audio/voices.md §4).
++        // Honeydew (vendored change): read from the engine's own list, with no list made on the audio thread.
+         let last = (len as u32).saturating_sub(1);
+-        for (note, voice_id) in ended {
++        for (note, voice_id) in self.engine.take_ended() {
+             ctx.send_event(NoteEvent::VoiceTerminated { timing: last, voice_id, channel: 0, note });
+         }
+         if self.engine.has_voices() { ProcessStatus::KeepAlive } else { ProcessStatus::Normal }
+diff -ruN a/vendor/lemon-studio/lemon-parametric-eq-2/src/analyzer.rs b/vendor/lemon-studio/lemon-parametric-eq-2/src/analyzer.rs
+--- a/vendor/lemon-studio/lemon-parametric-eq-2/src/analyzer.rs
++++ b/vendor/lemon-studio/lemon-parametric-eq-2/src/analyzer.rs
+@@ -10,6 +10,7 @@
+ use std::f32::consts::PI;
+ 
+ use os_engine::effects::eq::freq_hz;
++use os_plugkit::time::Instant;
+ 
+ /// FFT sizes by "Frequency precision" (Low .. Highest).
+ pub const SIZES: [usize; 4] = [2048, 4096, 8192, 16384];
+@@ -132,10 +133,72 @@
+     }
+ }
+ 
++/// Honeydew (vendored addition, #95): where the analyzer's window ends, in samples written. The audio thread writes the
++/// signal a block at a time, and a Bluetooth output's blocks come large and at uneven times: read at the newest sample,
++/// the spectrum jumps with each block and stands still between them. This moves on with the time at the sample rate
++/// instead, behind the newest sample by up to the longest wait between blocks lately (each one's weight falling 10 %
++/// a second), so that it never runs dry between them.
++#[derive(Clone, Copy, Debug, Default)]
++pub struct Reader {
++    /// The position, and when it was last read.
++    pos: f64,
++    at: Option<Instant>,
++    /// The samples written at the last block, when it came, and the longest wait between blocks lately (seconds).
++    written: u64,
++    since: Option<Instant>,
++    wait: f64,
++}
++
++impl Reader {
++    /// The position at `now`, with `written` samples written at `rate` Hz: `written` or up to `most` before it.
++    pub fn read(&mut self, now: Instant, written: u64, rate: f64, most: u64) -> u64 {
++        let since = *self.since.get_or_insert(now);
++        if written != self.written {
++            let wait = now.duration_since(since).as_secs_f64();
++            self.wait = wait.max(self.wait * 0.9f64.powf(wait));
++            (self.written, self.since) = (written, Some(now));
++        }
++        let step = self.at.map_or(f64::INFINITY, |at| now.duration_since(at).as_secs_f64() * rate);
++        let newest = written as f64;
++        self.pos = (self.pos + step).clamp(newest - (self.wait * rate).min(most as f64), newest);
++        self.at = Some(now);
++        self.pos as u64
++    }
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+ 
++    /// #95: blocks of 20 ms written at uneven times, 20 to 100 ms apart, a read every 30 ms: once it has seen the
++    /// longest wait, the window moves on by a read's samples at every read, and never past what was written.
++    #[test]
++    fn the_window_moves_on_evenly_while_the_blocks_come_unevenly() {
++        let (rate, block, read) = (48_000.0, 960, 1_440);
++        let start = Instant::now();
++        let waits = [3, 1, 5, 2, 4, 1, 1, 5, 3, 2];
++        let (mut reader, mut written, mut wake, mut woke, mut last) = (Reader::default(), 0, 0, 0, 0);
++        for tick in 0..200 {
++            let now = tick * read;
++            // Each wake writes every block its buffer lacks: it holds the next 100 ms.
++            while woke <= now {
++                while written <= woke + 5 * block {
++                    written += block;
++                }
++                woke += waits[wake % waits.len()] * block;
++                wake += 1;
++            }
++            let at = start + std::time::Duration::from_secs_f64(now as f64 / rate);
++            let end = reader.read(at, written, rate, 16_384);
++            assert!(end <= written);
++            if tick >= 15 {
++                let step = end - last;
++                assert!((1_400..=1_480).contains(&step), "tick {tick}: {last} to {end} ({written} written)");
++            }
++            last = end;
++        }
++    }
++
+     #[test]
+     fn a_sine_shows_at_its_frequency() {
+         let rate = 44100.0;
+diff -ruN a/vendor/lemon-studio/lemon-parametric-eq-2/src/editor.rs b/vendor/lemon-studio/lemon-parametric-eq-2/src/editor.rs
+--- a/vendor/lemon-studio/lemon-parametric-eq-2/src/editor.rs
++++ b/vendor/lemon-studio/lemon-parametric-eq-2/src/editor.rs
+@@ -1155,7 +1155,7 @@
+     use os_ui::Canvas;
+ 
+     use super::{Act, Btn, Logic, Mods};
+-    use crate::analyzer::{Analyzer, Look as ALook};
++    use crate::analyzer::{Analyzer, Look as ALook, Reader};
+     use crate::params::{self, EqParams, Opt};
+     use crate::view::{self, Look, ViewState};
+     use crate::Shared;
+@@ -1173,6 +1173,8 @@
+         palette: Palette,
+         analyzer: Analyzer,
+         scope_seen: u64,
++        /// Honeydew (vendored addition, #95): where the analyzer reads the signal.
++        reader: Reader,
+         last_sig: u64,
+         last_extra: u64,
+         last_view: ViewState,
+@@ -1222,6 +1224,7 @@
+                 palette: os_plugkit::palette(),
+                 analyzer: Analyzer::default(),
+                 scope_seen: 0,
++                reader: Reader::default(),
+                 last_sig: 0,
+                 last_extra: u64::MAX,
+                 last_view: ViewState::default(),
+@@ -1316,10 +1319,19 @@
+             let mut dirty = self.logic.vals.expire();
+             if let Some(look) = self.analyzer_look() {
+                 let n = Analyzer::size_for(&look);
+-                let fresh = self.shared.scope.lock().ok().filter(|s| s.written != self.scope_seen).map(|s| (s.written, s.latest(n)));
+-                if let Some((written, samples)) = fresh {
+-                    self.scope_seen = written;
+-                    let rate = self.shared.rate.load(Ordering::Relaxed) as f32;
++                let rate = self.shared.rate.load(Ordering::Relaxed) as f32;
++                // Honeydew (vendored change, #95): the window ends where the reader is, not at the newest sample.
++                let (reader, seen) = (&mut self.reader, self.scope_seen);
++                let fresh = self.shared.scope.lock().ok().and_then(|s| {
++                    let end = reader.read(os_plugkit::time::Instant::now(), s.written, f64::from(rate), (s.buf.len() - n) as u64);
++                    (end != seen).then(|| {
++                        let mut window = s.latest(n + (s.written - end) as usize);
++                        window.truncate(n);
++                        (end, window)
++                    })
++                });
++                if let Some((end, samples)) = fresh {
++                    self.scope_seen = end;
+                     self.analyzer.update(&samples, rate, view::COLS, &look);
+                     dirty = true;
+                 }
+diff -ruN a/vendor/lemon-studio/lemon-sampler/src/editor.rs b/vendor/lemon-studio/lemon-sampler/src/editor.rs
+--- a/vendor/lemon-studio/lemon-sampler/src/editor.rs
++++ b/vendor/lemon-studio/lemon-sampler/src/editor.rs
+@@ -2802,7 +2802,8 @@
+                         let s = self.shared.whole();
+                         if let (Some(s), Some(path)) = (s, file_dialog(&self.win, true)) {
+                             let path = if path.to_ascii_lowercase().ends_with(".wav") { path } else { format!("{path}.wav") };
+-                            self.logic.hint = match std::fs::write(&path, super::wav_bytes(&s, true)) {
++                            // Honeydew (vendored change): Honeydew keeps it in its user folder where it has no save dialog.
++                            self.logic.hint = match os_plugkit::save_file(std::path::Path::new(&path), super::wav_bytes(&s, true)) {
+                                 Ok(()) => format!("Saved {path}"),
+                                 Err(e) => format!("Could not save: {e}"),
+                             };
+diff -ruN a/vendor/lemon-studio/lemon-sampler/src/lib.rs b/vendor/lemon-studio/lemon-sampler/src/lib.rs
+--- a/vendor/lemon-studio/lemon-sampler/src/lib.rs
++++ b/vendor/lemon-studio/lemon-sampler/src/lib.rs
+@@ -600,7 +600,8 @@
+             return;
+         }
+         let (s, p) = (self.clone(), params.clone());
+-        std::thread::spawn(move || s.precompute(&p));
++        // Honeydew (vendored change): at once in a browser build, which has no threads.
++        os_plugkit::spawn(move || s.precompute(&p));
+     }
+ 
+     /// True when the processed sample is out of date for the current settings.
+diff -ruN a/vendor/lemon-studio/lemon-slicer/src/dsp.rs b/vendor/lemon-studio/lemon-slicer/src/dsp.rs
+--- a/vendor/lemon-studio/lemon-slicer/src/dsp.rs
++++ b/vendor/lemon-studio/lemon-slicer/src/dsp.rs
+@@ -95,7 +95,7 @@
+ 
+ impl Engine {
+     pub fn new(rate: f32) -> Self {
+-        Engine { rate: rate.max(1.0), voices: Vec::with_capacity(VOICES), clock: 0, ended: Vec::new() }
++        Engine { rate: rate.max(1.0), voices: Vec::with_capacity(VOICES), clock: 0, ended: Vec::with_capacity(4 * VOICES) }
+     }
+ 
+     pub fn set_rate(&mut self, rate: f32) {
+@@ -115,8 +115,9 @@
+     }
+ 
+     /// Voices that ended since the last call (key, host voice id).
+-    pub fn take_ended(&mut self) -> Vec<(u8, Option<i32>)> {
+-        std::mem::take(&mut self.ended)
++    // Honeydew (vendored change): drained, so that the list keeps its room (the audio thread's).
++    pub fn take_ended(&mut self) -> std::vec::Drain<'_, (u8, Option<i32>)> {
++        self.ended.drain(..)
+     }
+ 
+     /// Starts a voice for `key`; keys without a slice are silent.
+@@ -252,7 +253,7 @@
+         // Frames 100..300, the last one excepted (the interpolation needs the next frame): 199 output samples.
+         assert!(out[198] > 0.29 && out[199] == 0.0, "{} {}", out[198], out[199]);
+         assert!(!e.has_voices());
+-        assert_eq!(e.take_ended(), vec![(61, None)]);
++        assert_eq!(e.take_ended().collect::<Vec<_>>(), vec![(61, None)]);
+         // Keys without a slice are silent.
+         e.note_on(Some(&k), 63, 1.0, None);
+         assert!(!e.has_voices());
+@@ -298,6 +299,6 @@
+             e.note_on(Some(&k), 60, 1.0, None);
+         }
+         assert_eq!(e.voices.len(), VOICES);
+-        assert_eq!(e.take_ended().len(), 1);
++        assert_eq!(e.take_ended().count(), 1);
+     }
+ }
+diff -ruN a/vendor/lemon-studio/os-dsp/src/lib.rs b/vendor/lemon-studio/os-dsp/src/lib.rs
+--- a/vendor/lemon-studio/os-dsp/src/lib.rs
++++ b/vendor/lemon-studio/os-dsp/src/lib.rs
+@@ -30,6 +30,12 @@
+ pub mod num;
+ pub mod pitch;
+ pub mod resample;
++#[cfg(not(target_arch = "wasm32"))]
++pub mod stretch;
++// Honeydew (vendored addition): Signalsmith Stretch is C++, which the browser build cannot compile; a plain resampler
++// stands in for it there.
++#[cfg(target_arch = "wasm32")]
++#[path = "stretch_web.rs"]
+ pub mod stretch;
+ pub mod tone;
+ pub mod transients;
+diff -ruN a/vendor/lemon-studio/os-dsp/src/stretch_web.rs b/vendor/lemon-studio/os-dsp/src/stretch_web.rs
+--- a/vendor/lemon-studio/os-dsp/src/stretch_web.rs
++++ b/vendor/lemon-studio/os-dsp/src/stretch_web.rs
+@@ -0,0 +1,81 @@
++// Copyright (C) 2026 The Honeydew contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++//! Honeydew (vendored addition): [`stretch`](super::stretch)'s API for the browser build, which cannot compile
++//! Signalsmith Stretch (C++). It resamples instead: a stretched sound's pitch follows its speed, and the pitch factor
++//! is not applied.
++// ponytail: varispeed in place of a time stretch on the web; a pure-Rust stretcher would keep the pitch.
++
++/// Linear interpolation of `x` (stride `step`, from `offset`) at frame position `pos`.
++fn at(x: &[f32], step: usize, offset: usize, frames: usize, pos: f64) -> f32 {
++    let i = pos.floor() as usize;
++    let f = (pos - i as f64) as f32;
++    let get = |k: usize| x[k.min(frames - 1) * step + offset];
++    get(i) + (get(i + 1) - get(i)) * f
++}
++
++/// `left` / `right` resampled to `frames` frames (`rate` and `transpose` unused).
++pub fn whole(left: &[f32], right: &[f32], _rate: u32, frames: usize, _transpose: f64) -> (Vec<f32>, Vec<f32>) {
++    let n = left.len().min(right.len());
++    if frames == 0 || n == 0 {
++        return (vec![0.0; frames], vec![0.0; frames]);
++    }
++    let ratio = n as f64 / frames as f64;
++    let side = |x: &[f32]| (0..frames).map(|k| at(x, 1, 0, n, k as f64 * ratio)).collect();
++    (side(left), side(right))
++}
++
++/// [`whole`]: the formants follow the resampling too (`formant` unused).
++pub fn whole_formant(left: &[f32], right: &[f32], rate: u32, frames: usize, transpose: f64, _formant: Option<f64>) -> (Vec<f32>, Vec<f32>) {
++    whole(left, right, rate, frames, transpose)
++}
++
++/// The input of each call resampled to the output's length: no latency, the pitch following the speed.
++pub struct Stream {
++    rate: u32,
++}
++
++impl Stream {
++    pub fn new(rate: u32) -> Stream {
++        Stream { rate }
++    }
++
++    pub fn rate(&self) -> u32 {
++        self.rate
++    }
++
++    pub fn lead(&self) -> usize {
++        0
++    }
++
++    pub fn delay(&self) -> usize {
++        0
++    }
++
++    pub fn history(&self) -> usize {
++        0
++    }
++
++    pub fn interval(&self) -> usize {
++        (f64::from(self.rate) * 0.03).round() as usize
++    }
++
++    pub fn start(&mut self, _ahead: &[f32], _speed: f64) {}
++
++    pub fn set_transpose(&mut self, _factor: f64) {}
++
++    /// Writes `input` (interleaved stereo) resampled to `left.len()` frames.
++    pub fn process(&mut self, input: &[f32], left: &mut [f32], right: &mut [f32]) {
++        let (n, frames) = (left.len().min(right.len()), input.len() / 2);
++        if frames == 0 {
++            left[..n].fill(0.0);
++            right[..n].fill(0.0);
++            return;
++        }
++        let ratio = frames as f64 / n.max(1) as f64;
++        for k in 0..n {
++            left[k] = at(input, 2, 0, frames, k as f64 * ratio);
++            right[k] = at(input, 2, 1, frames, k as f64 * ratio);
++        }
++    }
++}
+diff -ruN a/vendor/lemon-studio/os-engine/src/sample.rs b/vendor/lemon-studio/os-engine/src/sample.rs
+--- a/vendor/lemon-studio/os-engine/src/sample.rs
++++ b/vendor/lemon-studio/os-engine/src/sample.rs
+@@ -100,9 +100,32 @@
+     Ok(s)
+ }
+ 
++/// Honeydew (vendored addition): the files the host keeps in memory, by path (the browser's, which has no file
++/// system), which [`load`] reads before the disk.
++// ponytail: each kept for the session, as the browser's copies themselves are.
++fn provided() -> &'static std::sync::Mutex<HashMap<PathBuf, Arc<[u8]>>> {
++    static PROVIDED: OnceLock<std::sync::Mutex<HashMap<PathBuf, Arc<[u8]>>>> = OnceLock::new();
++    PROVIDED.get_or_init(Default::default)
++}
++
++/// Honeydew (vendored addition): `bytes` are the file at `path` from now on, for [`load`].
++pub fn provide(path: &Path, bytes: Vec<u8>) {
++    if let Ok(mut map) = provided().lock() {
++        map.insert(path.to_owned(), bytes.into());
++    }
++}
++
++/// Honeydew (vendored addition): the bytes of the file at `path`, one the host [`provide`]d first (for a plugin that
++/// reads a file itself, as Tesla does).
++pub fn read(path: &Path) -> std::io::Result<Vec<u8>> {
++    let held = provided().lock().ok().and_then(|map| map.get(path).cloned());
++    held.map_or_else(|| std::fs::read(path), |bytes| Ok(bytes.to_vec()))
++}
++
+ /// Decodes a WAV (PCM or Vorbis-in-WAV) / FLAC / Ogg Vorbis / WavPack / MP3 / AIFF / M4A (AAC or ALAC) file.
+ pub fn load(path: &Path) -> Result<Sample, SampleError> {
+-    let bytes = std::fs::read(path).map_err(|source| SampleError::Io { path: path.to_owned(), source })?;
++    // Honeydew (vendored change): a file the host [`provide`]d first.
++    let bytes = read(path).map_err(|source| SampleError::Io { path: path.to_owned(), source })?;
+     let decode_err = |message: String| SampleError::Decode { path: path.to_owned(), message };
+     if let Some(vw) = vorbis_in_wav(&bytes) {
+         let mut s = decode(vw.ogg.to_vec(), Some("ogg")).map_err(decode_err)?;
+@@ -737,7 +760,9 @@
+         } else if let Some(rest) = strip_prefix_ignoring_case(project_path, DATA) {
+             self.factory_dir.as_ref()?.join("Data").join(rel(rest))
+         } else {
+-            Self::local_path(&expand_env(project_path))
++            // Honeydew (vendored change): a song's path names no folder by the environment (`expand_env`): a song
++            // reaches only the files it names.
++            Self::local_path(project_path)
+         };
+         if !reachable(&path) {
+             return Some(by_name(&path).unwrap_or(path));
+diff -ruN a/vendor/lemon-studio/os-hostlink/src/lib.rs b/vendor/lemon-studio/os-hostlink/src/lib.rs
+--- a/vendor/lemon-studio/os-hostlink/src/lib.rs
++++ b/vendor/lemon-studio/os-hostlink/src/lib.rs
+@@ -346,7 +346,10 @@
+ #[cfg(windows)]
+ pub use win::{message, to_host, Link};
+ 
+-#[cfg(not(windows))]
++// Honeydew (vendored change): with `embed`, Lemon's editors run their Linux and macOS loop on Windows too, with this
++// link (`os-plugkit`'s `embed`).
++#[cfg(any(not(windows), feature = "embed"))]
++#[cfg_attr(windows, allow(dead_code))]
+ mod local {
+     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+     use std::sync::{Arc, Mutex, OnceLock, Weak};
+@@ -446,6 +449,35 @@
+         /// Plugin -> host (`Changed`, `Note`, `Automate`, `Edited`): queued for the host's next tick, which is woken. 1 when a host
+         /// is there, 0 otherwise (as unanswered messages on Windows).
+         pub fn to_host(&self, cmd: Cmd, arg: isize) -> isize {
++            // Honeydew (vendored change): with `embed`, Honeydew answers `Automate` from an editor that keeps its own
++            // tab row (#113). The editors run on the thread that hosts them there, which takes it (`take_automate`).
++            #[cfg(feature = "embed")]
++            if cmd == Cmd::Automate {
++                AUTOMATE.with_borrow_mut(|q| q.push((self.parent, arg)));
++                return 1;
++            }
++            // Honeydew (vendored change): and Tesla's `Audio` to the playlist (#117): the file it posted is kept for this
++            // thread (`take_sent`). The other places are not answered.
++            #[cfg(feature = "embed")]
++            if cmd == Cmd::Audio {
++                let ok = AudioTo::from_isize(arg) == AudioTo::Playlist;
++                if ok {
++                    let posted = take_audio().into_iter().map(|(path, _)| path);
++                    SENT.with_borrow_mut(|q| q.extend(posted));
++                }
++                return isize::from(ok);
++            }
++            // Honeydew (vendored change): and Tesla's `Notes` (Convert to score, #167): the notes it posted are kept for
++            // this thread (`take_scored`).
++            #[cfg(feature = "embed")]
++            if cmd == Cmd::Notes {
++                let notes = take_notes(arg);
++                let ok = !notes.is_empty();
++                if ok {
++                    SCORED.with_borrow_mut(|q| q.push(notes));
++                }
++                return isize::from(ok);
++            }
+             if !self.hosted() {
+                 return 0;
+             }
+@@ -461,6 +493,36 @@
+ 
+     static REGISTRY: Mutex<Vec<(u64, Weak<Peer>)>> = Mutex::new(Vec::new());
+     static QUEUE: Mutex<Vec<(u64, Cmd, isize)>> = Mutex::new(Vec::new());
++
++    // Honeydew (vendored addition): the editors' `Automate`, the files of their `Audio` to the playlist and the notes of
++    // their `Notes` (`Peer::to_host`), by thread.
++    #[cfg(feature = "embed")]
++    thread_local! {
++        static AUTOMATE: std::cell::RefCell<Vec<(u64, isize)>> = const { std::cell::RefCell::new(Vec::new()) };
++        static SENT: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
++        static SCORED: std::cell::RefCell<Vec<Vec<NoteOut>>> = const { std::cell::RefCell::new(Vec::new()) };
++    }
++
++    /// Honeydew (vendored addition): the `Automate` this thread's editors sent since the last call, as (the editor's
++    /// host window, parameter index).
++    #[cfg(feature = "embed")]
++    pub fn take_automate() -> Vec<(u64, isize)> {
++        AUTOMATE.with_borrow_mut(std::mem::take)
++    }
++
++    /// Honeydew (vendored addition): the files this thread's editors sent to the playlist since the last call (`Audio`),
++    /// oldest first.
++    #[cfg(feature = "embed")]
++    pub fn take_sent() -> Vec<String> {
++        SENT.with_borrow_mut(std::mem::take)
++    }
++
++    /// Honeydew (vendored addition): the notes this thread's editors sent since the last call (`Notes`: Tesla's Convert
++    /// to score), one list a send, oldest first.
++    #[cfg(feature = "embed")]
++    pub fn take_scored() -> Vec<Vec<NoteOut>> {
++        SCORED.with_borrow_mut(std::mem::take)
++    }
+     static HOST_WAKER: OnceLock<fn()> = OnceLock::new();
+ 
+     /// Host: how plugins wake its UI loop when they send something.
+@@ -543,6 +605,10 @@
+ 
+ #[cfg(not(windows))]
+ pub use local::{set_host_waker, take_host_messages, Link, Peer};
++#[cfg(all(windows, feature = "embed"))]
++pub use local::Peer;
++#[cfg(feature = "embed")]
++pub use local::{take_automate, take_scored, take_sent};
+ 
+ #[cfg(test)]
+ mod tests {
+diff -ruN a/vendor/lemon-studio/os-plugkit/src/embed.rs b/vendor/lemon-studio/os-plugkit/src/embed.rs
+--- a/vendor/lemon-studio/os-plugkit/src/embed.rs
++++ b/vendor/lemon-studio/os-plugkit/src/embed.rs
+@@ -0,0 +1,613 @@
++// Copyright (C) 2026 The Honeydew contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++//! Honeydew (vendored addition): a Lemon plugin editor drawn into Honeydew's own window, on every platform. This is
++//! the editor window API of `x11` and `mac` (the plugins' `gui`) over a frame and an input queue that the host keeps:
++//! the editor paints into [`frame`], and the host hands it input with [`input`] and runs it with [`pump`].
++//!
++//! - **No thread of its own.** Everything runs on the thread that opened the editor: [`spawn`] runs the editor until it
++//!   waits, and [`pump`] runs it again with the input since. With no input waiting, [`Window::next`] returns `None` and
++//!   the editor parks itself ([`Window::parking`]) instead of ending. So it works in a browser too, which has no
++//!   threads. A tick comes every 30 ms of pumping, and at once after a [`Waker::wake`] (any thread).
++//! - **Menus and the type-in box don't block.** [`Window::popup`] and [`Window::type_in`] hand the host the request
++//!   ([`modal`]) and return `None`. When the user answers ([`answer`]), the input that opened it comes again, and this
++//!   time the call returns the answer; a chain (a menu's `Enter value...`, then the box) replays its earlier answers
++//!   first.
++//! - **Files come from the host** where the platform has no file dialog (Android, iOS, the browser): the editors' file
++//!   dialog (`rfd`, which is `host-rfd` for them) asks it from their [`Window::dialog`] ([`open_file`],
++//!   [`Modal::OpenFile`]) as a menu does, and the host's own picker answers with a path.
++//! - Positions are the editor's device pixels, also for popups (`to_root` keeps them).
++
++use std::cell::{Cell, RefCell};
++use std::collections::{HashMap, VecDeque};
++use std::sync::atomic::{AtomicBool, Ordering};
++use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock};
++
++use os_theme::Palette;
++use os_ui::kit::menu::{MenuItem, MenuStyle};
++
++pub use crate::input::{keysym, keysym_char, Button, Input};
++use crate::time::{Duration, Instant};
++use crate::MenuDef;
++
++/// The host's id of an embedded editor: the window handle it gives the plugin.
++#[cfg(target_os = "macos")]
++pub type Parent = usize;
++#[cfg(not(target_os = "macos"))]
++pub type Parent = u32;
++
++/// The editor's polling period (overlay expiry, meters), as on Linux.
++const TICK: Duration = Duration::from_millis(30);
++
++/// The editor's last painted frame: XRGB rows of `width` pixels.
++#[derive(Clone, Debug, Default)]
++pub struct Frame {
++    pub pixels: Vec<u32>,
++    pub width: u32,
++    pub height: u32,
++    /// Counts the frames painted.
++    pub version: u64,
++    /// The pixels (x0, y0, x1, y1) that changed since the host last took a frame ([`frame`]): all of them at a new
++    /// size, `None` if nothing did. A host that keeps the last frame (a texture) needs to update only those: a whole
++    /// frame is megabytes a repaint, a knob turn a small patch of it.
++    pub changed: Option<(u32, u32, u32, u32)>,
++}
++
++/// A menu as the host shows it: [`MenuDef`] without its commands.
++#[derive(Clone, Debug, PartialEq)]
++pub struct MenuView {
++    pub items: Vec<MenuItem>,
++    pub subs: Vec<(usize, MenuView)>,
++    pub style: MenuStyle,
++    pub current: Option<usize>,
++}
++
++impl MenuView {
++    fn of<C>(def: &MenuDef<C>) -> MenuView {
++        MenuView {
++            items: def.items.clone(),
++            subs: def.subs.iter().map(|(i, d)| (*i, MenuView::of(d))).collect(),
++            style: def.style,
++            current: def.current,
++        }
++    }
++
++    /// The submenu of row `i`.
++    pub fn sub(&self, i: usize) -> Option<&MenuView> {
++        self.subs.iter().find(|(j, _)| *j == i).map(|(_, m)| m)
++    }
++}
++
++/// What the editor asks the user, at (`x`, `y`) in its device pixels; `scale` is its display scale.
++#[derive(Clone, Debug, PartialEq)]
++pub enum Modal {
++    Menu { x: i32, y: i32, menu: MenuView, scale: f32 },
++    /// The "Type in value" box, starting with `text`.
++    TypeIn { x: i32, y: i32, text: String, scale: f32 },
++    /// A sample file to open: the host's own picker answers with its path ([`Answer::Text`]).
++    OpenFile,
++}
++
++/// The user's answer to a [`Modal`].
++#[derive(Clone, Debug, PartialEq)]
++pub enum Answer {
++    /// The menu row picked: its row in the menu, then in each submenu on the way.
++    Pick(Vec<usize>),
++    Text(String),
++}
++
++/// A modal waiting for its answer: the input that opened it, and the answers given before it in the chain.
++struct Pending {
++    modal: Modal,
++    trigger: Input,
++    before: Vec<Answer>,
++}
++
++/// An input delivered again with the answers to give: `left` of its events are still to come.
++struct Replay {
++    answers: VecDeque<Answer>,
++    used: Vec<Answer>,
++    trigger: Input,
++    left: usize,
++}
++
++#[derive(Default)]
++struct Inner {
++    events: VecDeque<Input>,
++    /// Ctrl, Shift, Alt.
++    mods: (bool, bool, bool),
++    locked: bool,
++    frame: Frame,
++    size: (u32, u32),
++    modal: Option<Pending>,
++    replay: Option<Replay>,
++}
++
++/// One open editor, shared by its window, its waker and the host.
++#[derive(Default)]
++struct State {
++    inner: Mutex<Inner>,
++    woken: AtomicBool,
++    closed: AtomicBool,
++}
++
++impl State {
++    fn lock(&self) -> MutexGuard<'_, Inner> {
++        self.inner.lock().unwrap_or_else(|e| e.into_inner())
++    }
++}
++
++static EDITORS: LazyLock<Mutex<HashMap<Parent, Arc<State>>>> = LazyLock::new(Default::default);
++static SCALES: LazyLock<Mutex<HashMap<Parent, f32>>> = LazyLock::new(Default::default);
++static REPAINT: OnceLock<fn()> = OnceLock::new();
++
++thread_local! {
++    /// The parked editors of this thread, by id.
++    static PARKED: RefCell<HashMap<Parent, (Arc<State>, Box<dyn FnOnce()>)>> = RefCell::new(HashMap::new());
++    /// This thread's editors ask the host for the files they open ([`host_files`]).
++    static HOST_FILES: Cell<bool> =
++        const { Cell::new(cfg!(any(target_arch = "wasm32", target_os = "android", target_os = "ios"))) };
++    /// The window whose [`Window::dialog`] runs, which [`open_file`] asks for.
++    static DIALOG: RefCell<Option<Window>> = const { RefCell::new(None) };
++}
++
++fn get(id: Parent) -> Option<Arc<State>> {
++    EDITORS.lock().unwrap_or_else(|e| e.into_inner()).get(&id).cloned()
++}
++
++fn repaint() {
++    if let Some(f) = REPAINT.get() {
++        f();
++    }
++}
++
++// -------------------------------------------------------------------------------------------------------------------
++// The editor's side: the `gui` API
++
++/// Wakes an editor from any thread: a parameter changed (look again).
++#[derive(Clone)]
++pub struct Waker(Arc<State>);
++
++impl Waker {
++    pub fn wake(&self) {
++        self.0.woken.store(true, Ordering::Release);
++        repaint();
++    }
++}
++
++/// Where an editor keeps its open window's waker.
++pub type Slot = Arc<Mutex<Option<Waker>>>;
++
++/// A parameter changed: the open editor (if any) looks again.
++pub fn notify(slot: &Slot) {
++    if let Ok(s) = slot.lock() {
++        if let Some(w) = s.as_ref() {
++            w.wake();
++        }
++    }
++}
++
++/// The open editor. Dropping it closes the editor.
++pub struct EditorThread {
++    id: Parent,
++    state: Arc<State>,
++    slot: Slot,
++}
++
++impl Drop for EditorThread {
++    fn drop(&mut self) {
++        if let Ok(mut s) = self.slot.lock() {
++            *s = None;
++        }
++        self.state.closed.store(true, Ordering::Release);
++        let mut editors = EDITORS.lock().unwrap_or_else(|e| e.into_inner());
++        if editors.get(&self.id).is_some_and(|s| Arc::ptr_eq(s, &self.state)) {
++            editors.remove(&self.id);
++        }
++        drop(editors);
++        // Parked on this thread, it goes now; on another, at that thread's next `pump`. At the thread's end the parked
++        // editors may have gone already.
++        let parked = PARKED.try_with(|p| p.borrow_mut().remove(&self.id)).ok().flatten();
++        drop(parked);
++    }
++}
++
++/// The display scale the host asked for editor `parent` ([`set_scale`]); 1 if none.
++pub fn backing_scale(parent: Parent) -> f32 {
++    SCALES.lock().unwrap_or_else(|e| e.into_inner()).get(&parent).copied().unwrap_or(1.0)
++}
++
++/// Opens editor `parent`, `size` device pixels, and runs `run` with its window until it waits for input.
++pub fn spawn(parent: Parent, size: (u32, u32), slot: &Slot, run: impl FnOnce(Window) + Send + 'static) -> Option<EditorThread> {
++    let state = Arc::new(State::default());
++    {
++        let mut i = state.lock();
++        i.size = size;
++        i.events.push_back(Input::Expose);
++    }
++    EDITORS.lock().unwrap_or_else(|e| e.into_inner()).insert(parent, state.clone());
++    if let Ok(mut s) = slot.lock() {
++        *s = Some(Waker(state.clone()));
++    }
++    run(Window { id: parent, state: state.clone(), tick: Instant::now(), last: None, ticked: false });
++    Some(EditorThread { id: parent, state, slot: slot.clone() })
++}
++
++/// Parks an editor that waits for input ([`Window::parking`]).
++pub struct Park {
++    id: Parent,
++    state: Arc<State>,
++}
++
++impl Park {
++    /// Keeps `resume` (the editor's loop, from where it waits) for the next [`pump`].
++    pub fn park(self, resume: impl FnOnce() + 'static) {
++        let old = PARKED.try_with(|p| p.borrow_mut().insert(self.id, (self.state, Box::new(resume))));
++        drop(old);
++    }
++}
++
++/// The editor's window.
++#[derive(Clone)]
++pub struct Window {
++    id: Parent,
++    state: Arc<State>,
++    tick: Instant,
++    /// The input being handled, which a modal asks again with its answer.
++    last: Option<Input>,
++    /// The last input was a tick: with nothing else waiting the editor parks before its next tick, so one that paints
++    /// for longer than a tick still hands the host its frame (it ticks at most once a [`pump`]).
++    ticked: bool,
++}
++
++impl Window {
++    /// No input is waiting: a good moment to paint.
++    pub fn idle(&self) -> bool {
++        self.state.lock().events.is_empty()
++    }
++
++    /// Ctrl, Shift, Alt held at the last input.
++    pub fn mods(&self) -> (bool, bool, bool) {
++        self.state.lock().mods
++    }
++
++    /// The next input; `None` when none is waiting (the editor then parks, [`Self::parking`]) or the editor closes.
++    pub fn next(&mut self) -> Option<Input> {
++        if self.state.closed.load(Ordering::Acquire) {
++            return None;
++        }
++        let mut i = self.state.lock();
++        // A replay ends once its events are handled.
++        if i.replay.as_ref().is_some_and(|r| r.left == 0) {
++            i.replay = None;
++        }
++        if let Some(e) = i.events.pop_front() {
++            if let Some(r) = &mut i.replay {
++                r.left -= 1;
++            }
++            self.last = Some(e.clone());
++            self.ticked = false;
++            return Some(e);
++        }
++        drop(i);
++        if std::mem::take(&mut self.ticked) {
++            return None;
++        }
++        if self.state.woken.swap(false, Ordering::AcqRel) || self.tick.elapsed() >= TICK {
++            self.tick = Instant::now();
++            self.last = Some(Input::Tick);
++            self.ticked = true;
++            return Some(Input::Tick);
++        }
++        None
++    }
++
++    /// Where the editor parks when [`Self::next`] had nothing; `None` once it closes.
++    pub fn parking(&self) -> Option<Park> {
++        (!self.state.closed.load(Ordering::Acquire)).then(|| Park { id: self.id, state: self.state.clone() })
++    }
++
++    /// The painted frame (XRGB rows of `w`).
++    pub fn blit(&self, px: &[u32], w: u32, h: u32) {
++        let mut i = self.state.lock();
++        let f = &mut i.frame;
++        let changed = if (f.width, f.height) == (w, h) && f.pixels.len() == px.len() {
++            let changed = changed(&f.pixels, px, w as usize);
++            if let Some((_, y0, _, y1)) = changed {
++                let rows = y0 as usize * w as usize..y1 as usize * w as usize;
++                f.pixels[rows.clone()].copy_from_slice(&px[rows]);
++            }
++            changed
++        } else {
++            f.pixels.clear();
++            f.pixels.extend_from_slice(px);
++            (f.width, f.height) = (w, h);
++            Some((0, 0, w, h))
++        };
++        f.changed = match (f.changed, changed) {
++            (Some(a), Some(b)) => Some((a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3))),
++            (a, b) => a.or(b),
++        };
++        f.version += 1;
++        drop(i);
++        repaint();
++    }
++
++    pub fn resize(&self, w: u32, h: u32) {
++        self.state.lock().size = (w, h);
++    }
++
++    /// Popups are placed in the editor's own pixels.
++    pub fn to_root(&self, x: i32, y: i32) -> (i32, i32) {
++        (x, y)
++    }
++
++    /// Runs a desktop dialog (a file dialog) at once; a file it asks the host for ([`open_file`]) is this window's.
++    pub fn dialog<R: Send + 'static>(&self, f: impl FnOnce() -> R + Send + 'static) -> Option<R> {
++        let was = DIALOG.replace(Some(self.clone()));
++        let r = f();
++        DIALOG.set(was);
++        Some(r)
++    }
++
++    /// Files dropped on the editor: none come.
++    pub fn accept_files(&self) {}
++
++    /// No audio clipboard.
++    pub fn copy_audio(&self, _wav: Vec<u8>) -> bool {
++        false
++    }
++
++    pub fn paste_audio(&self) -> Option<Vec<u8>> {
++        None
++    }
++
++    pub fn locked(&self) -> bool {
++        self.state.lock().locked
++    }
++
++    /// Holds the cursor: the host sends movement as `Input::Delta` until [`Self::unlock`].
++    pub fn lock(&mut self) {
++        self.state.lock().locked = true;
++    }
++
++    pub fn unlock(&mut self) {
++        self.state.lock().locked = false;
++    }
++
++    /// The menu's picked command: the answer when this input comes again with one, else `None` while the host shows
++    /// the menu ([`modal`]).
++    pub fn popup<C: Clone>(&mut self, x: i32, y: i32, def: &MenuDef<C>, _pal: &Palette, scale: f32) -> Option<C> {
++        if crate::no_modal() {
++            return None;
++        }
++        self.unlock();
++        match self.answer() {
++            Some(Answer::Pick(path)) => picked(def, &path),
++            Some(Answer::Text(_)) => None,
++            None => {
++                self.ask(Modal::Menu { x, y, menu: MenuView::of(def), scale });
++                None
++            }
++        }
++    }
++
++    /// The typed text, as [`Self::popup`].
++    pub fn type_in(&mut self, x: i32, y: i32, text: &str, scale: f32) -> Option<String> {
++        if crate::no_modal() {
++            return None;
++        }
++        self.unlock();
++        match self.answer() {
++            Some(Answer::Text(t)) => Some(t),
++            Some(Answer::Pick(_)) => None,
++            None => {
++                self.ask(Modal::TypeIn { x, y, text: text.to_owned(), scale });
++                None
++            }
++        }
++    }
++
++    /// The file the host's own picker picked ([`Modal::OpenFile`]), as [`Self::type_in`].
++    fn open_file(&self) -> Option<String> {
++        if crate::no_modal() {
++            return None;
++        }
++        match self.answer() {
++            Some(Answer::Text(path)) => Some(path),
++            Some(Answer::Pick(_)) => None,
++            None => {
++                self.ask(Modal::OpenFile);
++                None
++            }
++        }
++    }
++
++    /// The next answer of the replay running, if any.
++    fn answer(&self) -> Option<Answer> {
++        let mut i = self.state.lock();
++        let r = i.replay.as_mut()?;
++        let a = r.answers.pop_front()?;
++        r.used.push(a.clone());
++        Some(a)
++    }
++
++    /// Hands the host `modal`, with the input that asked it (and the answers before it in a replay).
++    fn ask(&self, modal: Modal) {
++        let mut i = self.state.lock();
++        let (trigger, before) = match &i.replay {
++            Some(r) => (r.trigger.clone(), r.used.clone()),
++            None => match self.last.clone() {
++                Some(e) => (e, Vec::new()),
++                None => return,
++            },
++        };
++        i.modal = Some(Pending { modal, trigger, before });
++        drop(i);
++        repaint();
++    }
++}
++
++/// The file the host's own picker picked for the editor whose [`Window::dialog`] runs ([`Modal::OpenFile`]): the answer
++/// when the input that asked comes again with one, else `None` while the host shows its picker (and outside a dialog).
++pub fn open_file() -> Option<String> {
++    DIALOG.with_borrow(|w| w.as_ref().and_then(Window::open_file))
++}
++
++/// The command of the row `path` names in `def`.
++fn picked<C: Clone>(def: &MenuDef<C>, path: &[usize]) -> Option<C> {
++    let (&last, subs) = path.split_last()?;
++    let mut d = def;
++    for &i in subs {
++        d = d.sub(i)?;
++    }
++    d.items.get(last).filter(|it| it.clickable())?;
++    d.cmds.get(last).cloned()
++}
++
++// -------------------------------------------------------------------------------------------------------------------
++// The host's side
++
++/// `f` is called (any thread) whenever an editor painted, asked something or was woken: the host draws a frame soon.
++pub fn set_repaint(f: fn()) {
++    let _ = REPAINT.set(f);
++}
++
++/// The display scale editor `id` paints at, where the plugin asks the window for it (macOS).
++pub fn set_scale(id: Parent, scale: f32) {
++    SCALES.lock().unwrap_or_else(|e| e.into_inner()).insert(id, scale);
++}
++
++/// Whether the editors of this thread ask the host for the files they open ([`open_file`]) instead of showing a file
++/// dialog: where the platform has none (Android, iOS, the browser), or once [`set_host_files`] said so.
++pub fn host_files() -> bool {
++    HOST_FILES.get()
++}
++
++/// Makes the editors of this thread ask the host for files ([`host_files`]) or not: a desktop test's phone.
++pub fn set_host_files(on: bool) {
++    HOST_FILES.set(on);
++}
++
++thread_local! {
++    /// The files this thread's editors saved where the host keeps the user's files ([`crate::save_file`]), oldest
++    /// first: the editors run on the host's thread, which takes them, so another thread's host (a test's) never does.
++    static SAVED: RefCell<Vec<(std::path::PathBuf, Vec<u8>)>> = const { RefCell::new(Vec::new()) };
++}
++
++pub(crate) fn keep_saved(path: &std::path::Path, bytes: Vec<u8>) {
++    SAVED.with_borrow_mut(|s| s.push((path.to_owned(), bytes)));
++    repaint();
++}
++
++/// The files this thread's editors saved since the last call ([`crate::save_file`]): the path they named (its file
++/// name is the file's) and the bytes. The host keeps each in its own folder.
++pub fn take_saved() -> Vec<(std::path::PathBuf, Vec<u8>)> {
++    SAVED.with_borrow_mut(std::mem::take)
++}
++
++/// Issue #113: a knob's "Create automation clip" picked in this thread's editors since the last call, which Honeydew
++/// answers although no editor joins its strip (`os_hostlink`'s `Automate`): the editor and the parameter's index in the
++/// plugin's list.
++pub fn take_automate() -> Vec<(Parent, usize)> {
++    let asked = os_hostlink::take_automate().into_iter();
++    asked.filter_map(|(id, i)| Some((Parent::try_from(id).ok()?, usize::try_from(i).ok()?))).collect()
++}
++
++/// Issue #117: the files this thread's editors sent to the playlist since the last call (Tesla's `Send to arranger as
++/// audio clip`), which Honeydew answers although no editor joins its strip (`os_hostlink`'s `Audio`), oldest first.
++pub fn take_sent() -> Vec<std::path::PathBuf> {
++    os_hostlink::take_sent().into_iter().map(Into::into).collect()
++}
++
++/// Issue #167: the notes this thread's editors sent since the last call (Tesla's `Convert to score and dump to piano
++/// roll`), which Honeydew answers although no editor joins its strip (`os_hostlink`'s `Notes`): one list a send, oldest
++/// first, each note's start and end in beats from where the notes go.
++pub fn take_scored() -> Vec<Vec<NoteOut>> {
++    os_hostlink::take_scored()
++}
++
++/// A note of [`take_scored`].
++pub use os_hostlink::NoteOut;
++
++/// Whether editor `id` is open.
++pub fn is_open(id: Parent) -> bool {
++    get(id).is_some()
++}
++
++/// Queues input for editor `id`, with the modifier keys (Ctrl, Shift, Alt) held.
++pub fn input(id: Parent, e: Input, mods: (bool, bool, bool)) {
++    if let Some(s) = get(id) {
++        let mut i = s.lock();
++        i.mods = mods;
++        i.events.push_back(e);
++    }
++}
++
++/// Runs editor `id` with the input queued since (on the thread that opened it). Parked editors that closed meanwhile
++/// go.
++pub fn pump(id: Parent) {
++    let (run, gone) = PARKED.with_borrow_mut(|p| {
++        let closed: Vec<Parent> = p.iter().filter(|(_, (s, _))| s.closed.load(Ordering::Acquire)).map(|(k, _)| *k).collect();
++        let gone: Vec<_> = closed.into_iter().filter_map(|k| p.remove(&k)).collect();
++        (p.remove(&id), gone)
++    });
++    drop(gone);
++    if let Some((_, resume)) = run {
++        resume();
++    }
++}
++
++/// Whether editor `id` holds the cursor (a knob drag): send it movement as `Input::Delta`.
++pub fn locked(id: Parent) -> bool {
++    get(id).is_some_and(|s| s.lock().locked)
++}
++
++/// Editor `id`'s frame, when it painted one after version `since`: `f` gets it, and its version is returned. Its
++/// [`Frame::changed`] starts over.
++pub fn frame(id: Parent, since: u64, f: impl FnOnce(&Frame)) -> Option<u64> {
++    let s = get(id)?;
++    let mut i = s.lock();
++    (i.frame.version > since).then(|| {
++        f(&i.frame);
++        i.frame.changed = None;
++        i.frame.version
++    })
++}
++
++/// The pixels (x0, y0, x1, y1) where `new` differs from `old`, both rows of `w` pixels; `None` where none does.
++fn changed(old: &[u32], new: &[u32], w: usize) -> Option<(u32, u32, u32, u32)> {
++    let rows = || old.chunks_exact(w.max(1)).zip(new.chunks_exact(w.max(1)));
++    let y0 = rows().position(|(a, b)| a != b)?;
++    let y1 = old.len() / w.max(1) - rows().rev().position(|(a, b)| a != b)?;
++    let (mut x0, mut x1) = (w, 0);
++    for (a, b) in rows().take(y1).skip(y0).filter(|(a, b)| a != b) {
++        x0 = x0.min(a.iter().zip(b).position(|(p, q)| p != q).unwrap_or(w));
++        x1 = x1.max(w - a.iter().rev().zip(b.iter().rev()).position(|(p, q)| p != q).unwrap_or(w));
++    }
++    Some((x0 as u32, y0 as u32, x1 as u32, y1 as u32))
++}
++
++/// What editor `id` asks the user, if anything.
++pub fn modal(id: Parent) -> Option<Modal> {
++    get(id).and_then(|s| s.lock().modal.as_ref().map(|p| p.modal.clone()))
++}
++
++/// The user's answer to editor `id`'s [`modal`], `None` to cancel it: an answer delivers the input that asked again.
++pub fn answer(id: Parent, answer: Option<Answer>) {
++    let Some(s) = get(id) else { return };
++    let mut i = s.lock();
++    let Some(p) = i.modal.take() else { return };
++    let Some(a) = answer else { return };
++    let mut answers: VecDeque<Answer> = p.before.into();
++    answers.push_back(a);
++    // A press comes with its release.
++    let mut events = vec![p.trigger.clone()];
++    if let Input::Down { btn, .. } = p.trigger {
++        events.push(Input::Up { btn });
++    }
++    for e in events.iter().rev() {
++        i.events.push_front(e.clone());
++    }
++    i.replay = Some(Replay { answers, used: Vec::new(), trigger: p.trigger, left: events.len() });
++}
+diff -ruN a/vendor/lemon-studio/os-plugkit/src/lib.rs b/vendor/lemon-studio/os-plugkit/src/lib.rs
+--- a/vendor/lemon-studio/os-plugkit/src/lib.rs
++++ b/vendor/lemon-studio/os-plugkit/src/lib.rs
+@@ -23,14 +23,73 @@
+ pub mod x11;
+ #[cfg(all(feature = "gui", target_os = "macos"))]
+ pub mod mac;
+-#[cfg(all(feature = "gui", any(target_os = "linux", target_os = "macos")))]
++#[cfg(any(all(feature = "gui", any(target_os = "linux", target_os = "macos")), feature = "embed"))]
+ pub mod input;
++// Honeydew (vendored addition): the editors drawn into Honeydew's own window, on every platform.
++#[cfg(feature = "embed")]
++pub mod embed;
+ 
+ /// The editor window of this platform where it runs the plugins' shared editor loop: `x11` on Linux, `mac` on macOS.
+-#[cfg(all(feature = "gui", target_os = "linux"))]
++#[cfg(all(feature = "gui", target_os = "linux", not(feature = "embed")))]
+ pub use x11 as gui;
+-#[cfg(all(feature = "gui", target_os = "macos"))]
++#[cfg(all(feature = "gui", target_os = "macos", not(feature = "embed")))]
+ pub use mac as gui;
++/// Honeydew (vendored change): with `embed`, Honeydew's window.
++#[cfg(feature = "embed")]
++pub use embed as gui;
++
++/// Honeydew (vendored addition): the clock (`std::time` has none in a browser build).
++#[cfg(not(target_arch = "wasm32"))]
++pub use std::time;
++#[cfg(target_arch = "wasm32")]
++pub use web_time as time;
++
++/// Honeydew (vendored addition): writes a file an editor saves. Where the host keeps the user's files (Android and the
++/// browser, which have no save dialog: `embed::host_files`), the host takes it into its own folder under its file name
++/// (`embed::take_saved`); elsewhere it goes to `path`.
++pub fn save_file(path: &std::path::Path, bytes: Vec<u8>) -> std::io::Result<()> {
++    #[cfg(feature = "embed")]
++    if embed::host_files() {
++        embed::keep_saved(path, bytes);
++        return Ok(());
++    }
++    std::fs::write(path, bytes)
++}
++
++/// Honeydew (vendored addition): `std::env::temp_dir`, which panics in a browser build (no file system): there an
++/// empty path, where nothing writes.
++pub fn temp_dir() -> std::path::PathBuf {
++    #[cfg(target_arch = "wasm32")]
++    return std::path::PathBuf::new();
++    #[cfg(not(target_arch = "wasm32"))]
++    std::env::temp_dir()
++}
++
++/// Honeydew (vendored addition): `std::thread::spawn`, the work done at once in a browser build (it has no threads).
++pub fn spawn(f: impl FnOnce() + Send + 'static) {
++    #[cfg(target_arch = "wasm32")]
++    f();
++    #[cfg(not(target_arch = "wasm32"))]
++    std::thread::spawn(f);
++}
++
++/// Honeydew (vendored addition): ends an editor's input loop, `park!(self)` after `while let Some(input) =
++/// self.win.next() { … }` in `fn run(mut self)`. Embedded, the editor has no thread of its own: with no input waiting
++/// it parks, and runs on when Honeydew brings more (`embed`). Elsewhere the window closed: nothing to do.
++#[cfg(feature = "embed")]
++#[macro_export]
++macro_rules! park {
++    ($ed:ident) => {
++        if let Some(park) = $ed.win.parking() {
++            park.park(move || $ed.run());
++        }
++    };
++}
++#[cfg(not(feature = "embed"))]
++#[macro_export]
++macro_rules! park {
++    ($ed:ident) => {};
++}
+ 
+ use os_theme::design::Design;
+ use os_theme::Palette;
+diff -ruN a/vendor/lemon-studio/os-plugkit/src/vals.rs b/vendor/lemon-studio/os-plugkit/src/vals.rs
+--- a/vendor/lemon-studio/os-plugkit/src/vals.rs
++++ b/vendor/lemon-studio/os-plugkit/src/vals.rs
+@@ -7,7 +7,8 @@
+ 
+ use std::collections::HashMap;
+ use std::sync::Arc;
+-use std::time::{Duration, Instant};
++// Honeydew (vendored change): `std::time` has no clock in a browser build.
++use crate::time::{Duration, Instant};
+ 
+ use nih_plug::prelude::*;
+ 
+diff -ruN a/vendor/lemon-studio/tesla/src/editor.rs b/vendor/lemon-studio/tesla/src/editor.rs
+--- a/vendor/lemon-studio/tesla/src/editor.rs
++++ b/vendor/lemon-studio/tesla/src/editor.rs
+@@ -98,7 +98,8 @@
+ /// A sample file: WAV with its chunks (Edison's and Tesla's own), else whatever the host's decoders read (AIFF, FLAC,
+ /// OGG...); a decoded file whose channels are equal comes in mono.
+ pub fn load_file(path: &str) -> Result<Sample, String> {
+-    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
++    // Honeydew (vendored change): a file the host keeps in memory (the browser's) first.
++    let bytes = os_engine::sample::read(Path::new(path)).map_err(|e| e.to_string())?;
+     if wav::is_wav(&bytes) {
+         if let Ok(s) = wav::read(&bytes) {
+             return Ok(s);
+@@ -123,7 +124,8 @@
+ }
+ 
+ fn out_path(title: &str) -> PathBuf {
+-    let dir = std::env::temp_dir().join("Tesla");
++    // Honeydew (vendored change): the browser has no temporary folder.
++    let dir = os_plugkit::temp_dir().join("Tesla");
+     let _ = std::fs::create_dir_all(&dir);
+     let stem = file_stem(title);
+     let mut p = dir.join(format!("{stem}.wav"));
+@@ -2577,7 +2579,8 @@
+         if !path.to_ascii_lowercase().ends_with(".wav") {
+             path.push_str(".wav");
+         }
+-        match std::fs::write(&path, wav::write(&s, depth)) {
++        // Honeydew (vendored change): Honeydew keeps it in its user folder where it has no save dialog.
++        match os_plugkit::save_file(Path::new(&path), wav::write(&s, depth)) {
+             Ok(()) => {
+                 self.doc(|d| d.path = path.clone());
+                 self.hint = format!("Saved {}", Path::new(&path).file_name().map_or(path.clone().into(), |f| f.to_string_lossy()));
+@@ -3498,7 +3501,9 @@
+                     }
+                     Act::Send(path, to) => {
+                         os_hostlink::post_audio(&path.to_string_lossy(), to);
+-                        let ok = self.link.hosted() && self.link.to_host(Cmd::Audio, to as isize) == 1;
++                        // Honeydew (vendored change): Honeydew answers a send although the editor keeps its tab row (#117).
++                        let hosted = self.link.hosted() || cfg!(feature = "embed");
++                        let ok = hosted && self.link.to_host(Cmd::Audio, to as isize) == 1;
+                         if !ok {
+                             os_hostlink::take_audio();
+                         }
+@@ -3508,7 +3513,10 @@
+                     Act::Score(notes) => {
+                         let n = notes.len();
+                         let token = os_hostlink::post_notes(notes);
+-                        let ok = self.link.hosted() && self.link.to_host(Cmd::Notes, token) == 1;
++                        // Honeydew (vendored change): Honeydew answers Convert to score although the editor keeps its
++                        // tab row (#167).
++                        let hosted = self.link.hosted() || cfg!(feature = "embed");
++                        let ok = hosted && self.link.to_host(Cmd::Notes, token) == 1;
+                         if !ok {
+                             os_hostlink::take_notes(token);
+                         }
+diff -ruN a/vendor/lemon-studio/tesla/src/lib.rs b/vendor/lemon-studio/tesla/src/lib.rs
+--- a/vendor/lemon-studio/tesla/src/lib.rs
++++ b/vendor/lemon-studio/tesla/src/lib.rs
+@@ -374,14 +374,13 @@
+     fn sync(&mut self, s: &Shared) {
+         let ev = s.env_ver.load(Ordering::Acquire);
+         if ev != self.env_ver || self.env.is_none() {
+-            if let Ok(p) = s.published_env.try_lock() {
+-                let old = self.env.replace(p.clone());
+-                self.env_ver = ev;
+-                self.env_last = None;
+-                if let (Some(old), Ok(mut r)) = (old, s.retired_env.try_lock()) {
+-                    if r.len() < r.capacity() {
+-                        r.push(old);
+-                    }
++            // Honeydew (vendored change): taken only with room to retire the old one, so the audio thread never frees
++            // it (a busy or full list waits for a later block).
++            if let (Ok(p), Ok(mut r)) = (s.published_env.try_lock(), s.retired_env.try_lock()) {
++                if r.len() < r.capacity() {
++                    r.extend(self.env.replace(p.clone()));
++                    self.env_ver = ev;
++                    self.env_last = None;
+                 }
+             }
+         }
+@@ -389,14 +388,11 @@
+         if v == self.ver {
+             return;
+         }
+-        if let Ok(p) = s.published.try_lock() {
+-            let old = self.sample.replace(p.clone());
++        // Honeydew (vendored change): as the envelopes above.
++        let (Ok(p), Ok(mut r)) = (s.published.try_lock(), s.retired.try_lock()) else { return };
++        if r.len() < r.capacity() {
++            r.extend(self.sample.replace(p.clone()));
+             self.ver = v;
+-            if let (Some(old), Ok(mut r)) = (old, s.retired.try_lock()) {
+-                if r.len() < r.capacity() {
+-                    r.push(old);
+-                }
+-            }
+             let n = self.frames();
+             if n == 0 {
+                 self.playing = false;
+@@ -612,6 +608,11 @@
+             s.capturing.store(false, Ordering::Relaxed);
+         }
+ 
++        // Honeydew (vendored change): with no thread to build the take (the browser has none), this one does.
++        if !self.drain_started {
++            s.drain();
++        }
++
+         if s.mute.load(Ordering::Relaxed) {
+             l.fill(0.0);
+             r.fill(0.0);
