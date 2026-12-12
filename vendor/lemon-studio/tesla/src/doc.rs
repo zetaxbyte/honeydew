@@ -14,14 +14,22 @@
 use std::sync::Arc;
 
 use crate::env::{self, Envs};
-use crate::sample::{q16, Format, Sample};
+use crate::sample::{Format, Sample, q16};
 use crate::state::{Rec, Saved, View};
 use crate::tools;
 use os_dsp::transients;
 
 /// The auto-slicing and grid-slicing entries' names (their undo steps).
-pub const AUTO_SLICING: [&str; 3] = ["Dull auto-slicing", "Medium auto-slicing", "Sharp auto-slicing"];
-pub const GRID_SLICING: [&str; 3] = ["Small grid-slicing", "Medium grid-slicing", "Large grid-slicing"];
+pub const AUTO_SLICING: [&str; 3] = [
+    "Dull auto-slicing",
+    "Medium auto-slicing",
+    "Sharp auto-slicing",
+];
+pub const GRID_SLICING: [&str; 3] = [
+    "Small grid-slicing",
+    "Medium grid-slicing",
+    "Large grid-slicing",
+];
 
 /// The click-free crossfade at an edit's joints (Tesla's own: 4 ms, raised cosine).
 pub const CLICK_FREE_MS: f64 = 4.0;
@@ -85,11 +93,30 @@ fn rise(j: usize, k: usize) -> f32 {
 
 impl Doc {
     pub fn from_saved(s: Saved) -> Doc {
-        Doc { sample: Arc::new(s.sample), path: s.path, rec: s.rec, view: s.view, edison_env: s.edison_env, env: s.env, sel: None, cursor: 0, undo: Vec::new(), redo: Vec::new(), version: 1 }
+        Doc {
+            sample: Arc::new(s.sample),
+            path: s.path,
+            rec: s.rec,
+            view: s.view,
+            edison_env: s.edison_env,
+            env: s.env,
+            sel: None,
+            cursor: 0,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            version: 1,
+        }
     }
 
     pub fn saved(&self) -> Saved {
-        Saved { sample: (*self.sample).clone(), path: self.path.clone(), rec: self.rec.clone(), view: self.view.clone(), edison_env: self.edison_env.clone(), env: self.env.clone() }
+        Saved {
+            sample: (*self.sample).clone(),
+            path: self.path.clone(),
+            rec: self.rec.clone(),
+            view: self.view.clone(),
+            edison_env: self.edison_env.clone(),
+            env: self.env.clone(),
+        }
     }
 
     /// The title: the file's name without extension.
@@ -130,7 +157,11 @@ impl Doc {
     }
 
     fn click_frames(&self) -> usize {
-        if self.view.clickfree { (CLICK_FREE_MS * self.sample.rate as f64 / 1000.0).round() as usize } else { 0 }
+        if self.view.clickfree {
+            (CLICK_FREE_MS * self.sample.rate as f64 / 1000.0).round() as usize
+        } else {
+            0
+        }
     }
 
     // ------------------------------------------------------------------------------------------- undo
@@ -147,8 +178,16 @@ impl Doc {
     fn push_step(&mut self, name: &str) {
         let large = bytes(&self.sample) > LARGE;
         if !large || self.view.undo_large {
-            self.undo.push(Step { name: name.to_string(), sample: self.sample.clone(), sel: self.sel, env: self.env.clone() });
-            while self.undo.len() > UNDO_STEPS || (self.undo.len() > 1 && self.undo.iter().map(|s| bytes(&s.sample)).sum::<usize>() > UNDO_BYTES) {
+            self.undo.push(Step {
+                name: name.to_string(),
+                sample: self.sample.clone(),
+                sel: self.sel,
+                env: self.env.clone(),
+            });
+            while self.undo.len() > UNDO_STEPS
+                || (self.undo.len() > 1
+                    && self.undo.iter().map(|s| bytes(&s.sample)).sum::<usize>() > UNDO_BYTES)
+            {
                 self.undo.remove(0);
             }
         } else {
@@ -173,7 +212,12 @@ impl Doc {
     /// Undoes the newest step; returns its name.
     pub fn undo(&mut self) -> Option<String> {
         let st = self.undo.pop()?;
-        self.redo.push(Step { name: st.name.clone(), sample: self.sample.clone(), sel: self.sel, env: std::mem::take(&mut self.env) });
+        self.redo.push(Step {
+            name: st.name.clone(),
+            sample: self.sample.clone(),
+            sel: self.sel,
+            env: std::mem::take(&mut self.env),
+        });
         self.sample = st.sample;
         self.sel = st.sel;
         self.env = st.env;
@@ -183,7 +227,12 @@ impl Doc {
 
     pub fn redo(&mut self) -> Option<String> {
         let st = self.redo.pop()?;
-        self.undo.push(Step { name: st.name.clone(), sample: self.sample.clone(), sel: self.sel, env: std::mem::take(&mut self.env) });
+        self.undo.push(Step {
+            name: st.name.clone(),
+            sample: self.sample.clone(),
+            sel: self.sel,
+            env: std::mem::take(&mut self.env),
+        });
         self.sample = st.sample;
         self.sel = st.sel;
         self.env = st.env;
@@ -218,7 +267,9 @@ impl Doc {
     /// says only that the envelope guides the undo: the rule is Lemon Studio's design, the one Paste mix (envelope)
     /// follows.
     pub fn undo_mix(&mut self, n: usize) -> bool {
-        let Some(old) = self.undo_state(n) else { return false };
+        let Some(old) = self.undo_state(n) else {
+            return false;
+        };
         let p = self.env.points(env::ALL, self.frames());
         self.tool("Undo mix (envelope)", |s, a, b| {
             for (c, o) in s.ch.iter_mut().zip(&old.ch) {
@@ -267,7 +318,9 @@ impl Doc {
 
     /// Runs a tool on the range (selection or whole sample). False with an empty sample.
     pub fn tool(&mut self, name: &str, f: impl FnOnce(&mut Sample, usize, usize)) -> bool {
-        let Some((a, b)) = self.range() else { return false };
+        let Some((a, b)) = self.range() else {
+            return false;
+        };
         let s = self.edit(name);
         f(s, a, b);
         s.quantize();
@@ -276,8 +329,14 @@ impl Doc {
 
     /// Replaces the range with what `f` makes of it (its channels, of any length): the markers after it move with the
     /// audio, a selection becomes the new audio.
-    pub fn replace_range(&mut self, name: &str, f: impl FnOnce(&Sample, usize, usize) -> Vec<Vec<f32>>) -> bool {
-        let Some((a, b)) = self.range() else { return false };
+    pub fn replace_range(
+        &mut self,
+        name: &str,
+        f: impl FnOnce(&Sample, usize, usize) -> Vec<Vec<f32>>,
+    ) -> bool {
+        let Some((a, b)) = self.range() else {
+            return false;
+        };
         let new = f(&self.sample, a, b);
         let m = new.first().map_or(0, |c| c.len());
         if m == 0 {
@@ -298,7 +357,13 @@ impl Doc {
 
     /// Runs a tool on every region's range.
     pub fn tool_regions(&mut self, name: &str, f: impl Fn(&mut Sample, usize, usize)) -> bool {
-        let regions: Vec<(usize, usize)> = self.sample.cues.iter().filter(|c| c.is_region()).map(|c| (c.pos, c.end())).collect();
+        let regions: Vec<(usize, usize)> = self
+            .sample
+            .cues
+            .iter()
+            .filter(|c| c.is_region())
+            .map(|c| (c.pos, c.end()))
+            .collect();
         if regions.is_empty() || self.frames() == 0 {
             return false;
         }
@@ -329,10 +394,17 @@ impl Doc {
         if self.sample.format == f {
             return false;
         }
-        self.whole(if f == Format::Int16 { "16Bit int" } else { "32Bit float" }, |s| {
-            s.format = f;
-            true
-        })
+        self.whole(
+            if f == Format::Int16 {
+                "16Bit int"
+            } else {
+                "32Bit float"
+            },
+            |s| {
+                s.format = f;
+                true
+            },
+        )
     }
 
     pub fn set_channels(&mut self, n: usize) -> bool {
@@ -351,12 +423,20 @@ impl Doc {
     pub fn copy(&self) -> Option<Sample> {
         let (a, b) = self.range()?;
         let s = &self.sample;
-        let mut c = Sample::from_channels(s.rate, s.ch.iter().map(|ch| ch[a..=b].to_vec()).collect(), s.format);
+        let mut c = Sample::from_channels(
+            s.rate,
+            s.ch.iter().map(|ch| ch[a..=b].to_vec()).collect(),
+            s.format,
+        );
         c.note = s.note;
         c.tempo = s.tempo;
         for cue in &s.cues {
             if cue.pos >= a && cue.pos <= b {
-                c.add_cue(&cue.name, cue.pos - a, cue.len.map(|l| l.min(b + 1 - cue.pos)));
+                c.add_cue(
+                    &cue.name,
+                    cue.pos - a,
+                    cue.len.map(|l| l.min(b + 1 - cue.pos)),
+                );
             }
         }
         if let Some((la, lb)) = s.looped {
@@ -379,7 +459,9 @@ impl Doc {
     }
 
     fn delete_named(&mut self, name: &str) -> bool {
-        let Some((a, b)) = self.range() else { return false };
+        let Some((a, b)) = self.range() else {
+            return false;
+        };
         let k0 = self.click_frames();
         let s = self.edit(name);
         let n = s.frames();
@@ -401,7 +483,9 @@ impl Doc {
 
     /// Silences the range (Shift+Del); click-free fades the edges inside it.
     pub fn clear(&mut self) -> bool {
-        let Some((a, b)) = self.range() else { return false };
+        let Some((a, b)) = self.range() else {
+            return false;
+        };
         let k = self.click_frames().min((b + 1 - a) / 2);
         let s = self.edit("Clear");
         for c in &mut s.ch {
@@ -426,7 +510,9 @@ impl Doc {
         let k = self.click_frames().min((b + 1 - a) / 2);
         self.sel = Some((a, b));
         // What stays is the selection with the markers, regions and loop inside it.
-        let Some(mut kept) = self.copy() else { return false };
+        let Some(mut kept) = self.copy() else {
+            return false;
+        };
         for c in &mut kept.ch {
             let len = c.len();
             for j in 0..k {
@@ -444,7 +530,9 @@ impl Doc {
 
     /// Delete part after loop (Alt+Del).
     pub fn delete_after_loop(&mut self) -> bool {
-        let Some((_, lb)) = self.sample.looped else { return false };
+        let Some((_, lb)) = self.sample.looped else {
+            return false;
+        };
         let n = self.frames();
         if lb + 1 >= n {
             return false;
@@ -520,7 +608,13 @@ impl Doc {
                         c.resize(at + m, 0.0);
                     }
                     for (j, v) in src.iter().enumerate() {
-                        let g = if j < k { rise(j, k) } else if j >= m - k { rise(m - 1 - j, k) } else { 1.0 };
+                        let g = if j < k {
+                            rise(j, k)
+                        } else if j >= m - k {
+                            rise(m - 1 - j, k)
+                        } else {
+                            1.0
+                        };
                         c[at + j] += v * g;
                     }
                 }
@@ -580,7 +674,11 @@ impl Doc {
             c.splice(at..at, ins);
         }
         s.shift_after(at, m as isize);
-        let pasted: Vec<_> = clip.cues.iter().map(|q| (q.name.clone(), q.pos + at, q.len)).collect();
+        let pasted: Vec<_> = clip
+            .cues
+            .iter()
+            .map(|q| (q.name.clone(), q.pos + at, q.len))
+            .collect();
         for (name, pos, len) in pasted {
             s.add_cue(&name, pos, len);
         }
@@ -610,7 +708,9 @@ impl Doc {
 
     /// The loop becomes the selection, or the whole sample with no selection.
     pub fn set_loop(&mut self) -> bool {
-        let Some((a, b)) = self.range() else { return false };
+        let Some((a, b)) = self.range() else {
+            return false;
+        };
         let s = self.edit("Set loop");
         s.looped = Some((a, b));
         true
@@ -626,7 +726,18 @@ impl Doc {
 
     /// The marker or region at frame `pos` (its flag or its range), the latest made first.
     pub fn cue_at(&self, pos: usize) -> Option<u32> {
-        self.sample.cues.iter().rev().find(|c| if c.is_region() { pos >= c.pos && pos <= c.end() } else { c.pos == pos }).map(|c| c.id)
+        self.sample
+            .cues
+            .iter()
+            .rev()
+            .find(|c| {
+                if c.is_region() {
+                    pos >= c.pos && pos <= c.end()
+                } else {
+                    c.pos == pos
+                }
+            })
+            .map(|c| c.id)
     }
 
     pub fn delete_cue(&mut self, id: u32) -> bool {
@@ -650,7 +761,13 @@ impl Doc {
 
     /// Replaces the regions (markers stay) with one from each start to the next (the last to the sample's end), named
     /// `{prefix} 1`, `{prefix} 2`..., and sets the tempo when given: one undo step. The regions view turns on.
-    pub fn slice_regions(&mut self, name: &str, starts: &[usize], prefix: &str, tempo: Option<f32>) -> usize {
+    pub fn slice_regions(
+        &mut self,
+        name: &str,
+        starts: &[usize],
+        prefix: &str,
+        tempo: Option<f32>,
+    ) -> usize {
         let n = self.frames();
         let mut st: Vec<usize> = starts.iter().copied().filter(|&f| f < n).collect();
         st.sort_unstable();
@@ -694,8 +811,20 @@ impl Doc {
     /// markers inside it, or at the detected transients (Medium) with Auto-slice on or none there; the cues inside move
     /// with their slices, the ones after with the end. False without a range.
     pub fn drum_stretch(&mut self, ds: &tools::DrumStretch) -> bool {
-        let Some((a, b)) = self.range() else { return false };
-        let mut starts: Vec<usize> = if ds.auto { Vec::new() } else { self.sample.cues.iter().map(|c| c.pos).filter(|&p| p > a && p <= b).map(|p| p - a).collect() };
+        let Some((a, b)) = self.range() else {
+            return false;
+        };
+        let mut starts: Vec<usize> = if ds.auto {
+            Vec::new()
+        } else {
+            self.sample
+                .cues
+                .iter()
+                .map(|c| c.pos)
+                .filter(|&p| p > a && p <= b)
+                .map(|p| p - a)
+                .collect()
+        };
         if starts.is_empty() {
             let s = &self.sample;
             let (l, r) = Self::pair(s);
@@ -710,7 +839,13 @@ impl Doc {
         let new = tools::drum_stretch(&self.sample, a, b, &starts, ds);
         let m = new.first().map_or(0, |c| c.len());
         let r = m as f64 / (b + 1 - a) as f64;
-        let inside: Vec<(u32, usize, Option<usize>)> = self.sample.cues.iter().filter(|c| c.pos >= a && c.pos <= b).map(|c| (c.id, c.pos, c.len)).collect();
+        let inside: Vec<(u32, usize, Option<usize>)> = self
+            .sample
+            .cues
+            .iter()
+            .filter(|c| c.pos >= a && c.pos <= b)
+            .map(|c| (c.id, c.pos, c.len))
+            .collect();
         if !self.replace_range("Drum(loop) stretch", |_, _, _| new) {
             return false;
         }
@@ -728,10 +863,14 @@ impl Doc {
     /// range's first sound and after its last goes, the edges ramped as the gate ramps them. False when there is no
     /// sound, or nothing to trim.
     pub fn trim_side_noise(&mut self, thr: f32) -> bool {
-        let Some((a, b)) = self.range() else { return false };
+        let Some((a, b)) = self.range() else {
+            return false;
+        };
         let g = tools::gate_gain(&self.sample, a, b, thr);
         let runs = tools::sound_runs(&g);
-        let (Some(&(f, _)), Some(&(_, l))) = (runs.first(), runs.last()) else { return false };
+        let (Some(&(f, _)), Some(&(_, l))) = (runs.first(), runs.last()) else {
+            return false;
+        };
         if f == 0 && l == b - a {
             return false;
         }
@@ -772,7 +911,16 @@ impl Doc {
         if runs.is_empty() {
             return 0;
         }
-        let new: Vec<Vec<f32>> = self.sample.ch.iter().map(|c| runs.iter().flat_map(|&(f, l)| (f..=l).map(|j| c[a + j] * g[j])).collect()).collect();
+        let new: Vec<Vec<f32>> = self
+            .sample
+            .ch
+            .iter()
+            .map(|c| {
+                runs.iter()
+                    .flat_map(|&(f, l)| (f..=l).map(|j| c[a + j] * g[j]))
+                    .collect()
+            })
+            .collect();
         let m = new[0].len();
         let selected = self.sel.is_some();
         let s = self.edit("Trim all noise & slice up");
@@ -802,7 +950,10 @@ impl Doc {
             return s.tempo as f64;
         }
         let (l, r) = Self::pair(s);
-        transients::find_beats(l, r, s.rate).map_or_else(|| transients::guess_tempo(self.frames(), s.rate).1 as f64, |b| b.bpm)
+        transients::find_beats(l, r, s.rate).map_or_else(
+            || transients::guess_tempo(self.frames(), s.rate).1 as f64,
+            |b| b.bpm,
+        )
     }
 
     /// Regions > Auto-slice > Small / Medium / Large grid-slicing (`k` 0 to 2): slices of a quarter, a half or a whole
@@ -815,7 +966,10 @@ impl Doc {
         let step = 60.0 / self.grid_tempo() * self.sample.rate as f64 / [4.0, 2.0, 1.0][k.min(2)];
         // The grid runs through the first downbeat; a part before its first line is a slice of its own.
         let first = self.sample.downbeat as f64 % step;
-        let mut st: Vec<usize> = (0..).map(|i| (first + i as f64 * step).round() as usize).take_while(|&f| f < n).collect();
+        let mut st: Vec<usize> = (0..)
+            .map(|i| (first + i as f64 * step).round() as usize)
+            .take_while(|&f| f < n)
+            .collect();
         if st.first().is_some_and(|&f| f > 0) {
             st.insert(0, 0);
         }
@@ -853,7 +1007,9 @@ impl Doc {
     /// the whole sample) as `os_dsp::pitch` finds them, timed in seconds from the first downbeat (notes that start
     /// before it are left out), each at a velocity of 127 × the square root of its peak.
     pub fn score(&self) -> Vec<os_hostlink::NoteOut> {
-        let Some((a, b)) = self.range() else { return Vec::new() };
+        let Some((a, b)) = self.range() else {
+            return Vec::new();
+        };
         let s = &self.sample;
         let (l, r) = Self::pair(s);
         let (l, r) = (&l[a..=b], &r[a..=b]);
@@ -867,10 +1023,18 @@ impl Doc {
                 if start < db {
                     return None;
                 }
-                let peak = l[pos..pos + len].iter().chain(&r[pos..pos + len]).fold(0f32, |m, v| m.max(v.abs()));
+                let peak = l[pos..pos + len]
+                    .iter()
+                    .chain(&r[pos..pos + len])
+                    .fold(0f32, |m, v| m.max(v.abs()));
                 let velocity = (127.0 * peak.min(1.0).sqrt()).round().clamp(1.0, 127.0) as u8;
                 let t = |f: usize| (f - db) as f64 / rate;
-                Some(os_hostlink::NoteOut { start: t(start), end: t(start + len), key, velocity })
+                Some(os_hostlink::NoteOut {
+                    start: t(start),
+                    end: t(start + len),
+                    key,
+                    velocity,
+                })
             })
             .collect()
     }
@@ -966,7 +1130,9 @@ impl Doc {
         if n == 0 {
             return;
         }
-        let s = if record { self.edit("Move region") } else {
+        let s = if record {
+            self.edit("Move region")
+        } else {
             self.version += 1;
             Arc::make_mut(&mut self.sample)
         };
@@ -980,7 +1146,9 @@ impl Doc {
 
     /// The envelope the edit mode shows (`None` in waveform mode).
     pub fn env_shown(&self) -> Option<usize> {
-        (1..=4).contains(&self.view.mode).then(|| self.view.mode as usize - 1)
+        (1..=4)
+            .contains(&self.view.mode)
+            .then(|| self.view.mode as usize - 1)
     }
 
     /// Records an undo step named `name` and returns the envelopes for editing (the sample isn't copied).
@@ -1004,8 +1172,14 @@ impl Doc {
     }
 
     /// Runs an envelope tool on the shown envelope. False in waveform mode or with an empty sample.
-    pub fn env_tool(&mut self, name: &str, f: impl FnOnce(&mut Envs, usize, usize) -> bool) -> bool {
-        let (Some(k), n) = (self.env_shown(), self.frames()) else { return false };
+    pub fn env_tool(
+        &mut self,
+        name: &str,
+        f: impl FnOnce(&mut Envs, usize, usize) -> bool,
+    ) -> bool {
+        let (Some(k), n) = (self.env_shown(), self.frames()) else {
+            return false;
+        };
         if n == 0 {
             return false;
         }
@@ -1020,14 +1194,23 @@ impl Doc {
     /// Tools > Add points at selection (its two ends) or at regions (each region's two ends).
     pub fn env_points_at(&mut self, regions: bool) -> bool {
         let at: Vec<f64> = if regions {
-            self.regions().iter().flat_map(|&(a, b)| [a as f64, b as f64]).collect()
+            self.regions()
+                .iter()
+                .flat_map(|&(a, b)| [a as f64, b as f64])
+                .collect()
         } else {
-            self.sel.map(|(a, b)| vec![a as f64, b as f64]).unwrap_or_default()
+            self.sel
+                .map(|(a, b)| vec![a as f64, b as f64])
+                .unwrap_or_default()
         };
         if at.is_empty() {
             return false;
         }
-        let name = if regions { "Add points at regions" } else { "Add points at selection" };
+        let name = if regions {
+            "Add points at regions"
+        } else {
+            "Add points at selection"
+        };
         self.env_tool(name, |e, k, n| {
             e.add_points(k, n, &at);
             true
@@ -1054,7 +1237,13 @@ impl Doc {
 
     /// The regions' ranges by position.
     fn regions(&self) -> Vec<(usize, usize)> {
-        let mut v: Vec<(usize, usize)> = self.sample.cues.iter().filter(|c| c.is_region()).map(|c| (c.pos, c.end())).collect();
+        let mut v: Vec<(usize, usize)> = self
+            .sample
+            .cues
+            .iter()
+            .filter(|c| c.is_region())
+            .map(|c| (c.pos, c.end()))
+            .collect();
         v.sort();
         v
     }
@@ -1084,7 +1273,12 @@ impl Doc {
     pub fn select_region(&mut self, dir: i32) -> bool {
         let here = self.sel.map_or(self.cursor, |(a, _)| a);
         let r = self.regions();
-        let pick = if dir < 0 { r.iter().rev().find(|(a, _)| *a < here) } else { r.iter().find(|(a, _)| *a > here || (self.sel.is_none() && *a == here)) };
+        let pick = if dir < 0 {
+            r.iter().rev().find(|(a, _)| *a < here)
+        } else {
+            r.iter()
+                .find(|(a, _)| *a > here || (self.sel.is_none() && *a == here))
+        };
         match pick {
             Some(&(a, b)) => {
                 self.sel = Some((a, b.min(self.frames().saturating_sub(1))));
@@ -1119,7 +1313,9 @@ pub fn conform(clip: &Sample, rate: u32, channels: usize) -> Sample {
             q.pos = (q.pos as f64 / ratio) as usize;
             q.len = q.len.map(|l| ((l as f64 / ratio) as usize).max(1));
         }
-        c.looped = c.looped.map(|(a, b)| ((a as f64 / ratio) as usize, (b as f64 / ratio) as usize));
+        c.looped = c
+            .looped
+            .map(|(a, b)| ((a as f64 / ratio) as usize, (b as f64 / ratio) as usize));
         c.rate = rate;
         c.clip_marks();
     }
@@ -1139,7 +1335,11 @@ mod tests {
     fn doc(n: usize) -> Doc {
         let mut d = Doc::default();
         let l: Vec<f32> = (0..n).map(|i| i as f32).collect();
-        d.sample = Arc::new(Sample::from_channels(44100, vec![l.clone(), l], Format::Float32));
+        d.sample = Arc::new(Sample::from_channels(
+            44100,
+            vec![l.clone(), l],
+            Format::Float32,
+        ));
         d.view.clickfree = false;
         d
     }
@@ -1158,7 +1358,10 @@ mod tests {
         assert_eq!(d.history(), vec!["Paste insert", "Cut"]);
         d.undo();
         d.undo();
-        assert_eq!(d.sample.ch[0], (0..10).map(|i| i as f32).collect::<Vec<_>>());
+        assert_eq!(
+            d.sample.ch[0],
+            (0..10).map(|i| i as f32).collect::<Vec<_>>()
+        );
         d.redo();
         assert_eq!(d.frames(), 7);
     }
@@ -1169,7 +1372,10 @@ mod tests {
         let clip = Sample::from_channels(44100, vec![vec![100.0, 100.0]], Format::Float32);
         d.select(1, 3);
         d.paste(&clip, Paste::Replace);
-        assert_eq!(d.sample.ch[1], vec![0.0, 100.0, 100.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0]);
+        assert_eq!(
+            d.sample.ch[1],
+            vec![0.0, 100.0, 100.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0]
+        );
         assert_eq!(d.history(), vec!["Paste replace"]);
         d.sel = None;
         d.cursor = 8;
@@ -1207,7 +1413,8 @@ mod tests {
         let mut x = vec![0f32; n];
         for k in 0..4 {
             for i in 0..n / 4 {
-                x[k * n / 4 + i] = 0.8 * (-(i as f32) / 4000.0).exp() * if i % 2 == 0 { 1.0 } else { -1.0 };
+                x[k * n / 4 + i] =
+                    0.8 * (-(i as f32) / 4000.0).exp() * if i % 2 == 0 { 1.0 } else { -1.0 };
             }
         }
         d.sample = Arc::new(Sample::from_channels(44100, vec![x], Format::Float32));
@@ -1217,7 +1424,12 @@ mod tests {
     /// Where the hits start: the first frame over 0.5 after 50 quiet ones.
     fn onsets(d: &Doc) -> Vec<usize> {
         let x = &d.sample.ch[0];
-        (0..x.len()).filter(|&i| x[i].abs() > 0.5 && (i == 0 || (i >= 50 && x[i - 50..i].iter().all(|v| v.abs() < 0.1)))).collect()
+        (0..x.len())
+            .filter(|&i| {
+                x[i].abs() > 0.5
+                    && (i == 0 || (i >= 50 && x[i - 50..i].iter().all(|v| v.abs() < 0.1)))
+            })
+            .collect()
     }
 
     #[test]
@@ -1230,29 +1442,73 @@ mod tests {
             d.add_cue(&format!("hit {k}"), true);
         }
         d.sel = None;
-        let ds = tools::DrumStretch { time: 0.5, ..tools::DrumStretch::default() };
+        let ds = tools::DrumStretch {
+            time: 0.5,
+            ..tools::DrumStretch::default()
+        };
         assert!(d.drum_stretch(&ds));
         assert_eq!(d.frames(), 2 * n);
         assert_eq!(onsets(&d), vec![0, n / 2, n, 3 * n / 2]);
-        assert_eq!(d.sample.cues.iter().map(|c| (c.pos, c.len)).collect::<Vec<_>>(), (0..4).map(|k| (k * n / 2, Some(n / 2))).collect::<Vec<_>>());
-        assert!((d.sample.ch[0][n / 2 + 5] - 0.8 * (-5f32 / 4000.0).exp() * -1.0).abs() < 1e-6, "a hit keeps its samples");
+        assert_eq!(
+            d.sample
+                .cues
+                .iter()
+                .map(|c| (c.pos, c.len))
+                .collect::<Vec<_>>(),
+            (0..4).map(|k| (k * n / 2, Some(n / 2))).collect::<Vec<_>>()
+        );
+        assert!(
+            (d.sample.ch[0][n / 2 + 5] - 0.8 * (-5f32 / 4000.0).exp() * -1.0).abs() < 1e-6,
+            "a hit keeps its samples"
+        );
         assert_eq!(d.history()[0], "Drum(loop) stretch");
         // Echo grains: the gap after a hit's audio rings on, fading to nothing by the next hit.
-        let gap = |d: &Doc, a: usize, b: usize| d.sample.ch[0][a..b].iter().fold(0f32, |m, v| m.max(v.abs()));
+        let gap = |d: &Doc, a: usize, b: usize| {
+            d.sample.ch[0][a..b]
+                .iter()
+                .fold(0f32, |m, v| m.max(v.abs()))
+        };
         assert!(gap(&d, n / 4 + 100, n / 4 + 2000) > 1e-4, "filled");
-        assert!(gap(&d, n / 2 - 20, n / 2) < 1e-3, "faded out before the next hit");
+        assert!(
+            gap(&d, n / 2 - 20, n / 2) < 1e-3,
+            "faded out before the next hit"
+        );
         // Silence instead: nothing in the gaps.
         let mut d = hits(n);
-        let ds = tools::DrumStretch { time: 0.5, fill: tools::Fill::Silence, ..tools::DrumStretch::default() };
-        assert!(d.drum_stretch(&ds), "no regions: sliced at the detected transients");
+        let ds = tools::DrumStretch {
+            time: 0.5,
+            fill: tools::Fill::Silence,
+            ..tools::DrumStretch::default()
+        };
+        assert!(
+            d.drum_stretch(&ds),
+            "no regions: sliced at the detected transients"
+        );
         assert_eq!(onsets(&d).len(), 4);
-        assert!(onsets(&d).iter().zip([0, n / 2, n, 3 * n / 2]).all(|(&a, b)| a.abs_diff(b) < 64), "{:?}", onsets(&d));
+        assert!(
+            onsets(&d)
+                .iter()
+                .zip([0, n / 2, n, 3 * n / 2])
+                .all(|(&a, b)| a.abs_diff(b) < 64),
+            "{:?}",
+            onsets(&d)
+        );
         assert_eq!(gap(&d, n / 4 + 64, n / 2 - 64), 0.0);
         // Half as long: the hits closer, each cut short with a fade.
         let mut d = hits(n);
-        assert!(d.drum_stretch(&tools::DrumStretch { time: -0.5, ..tools::DrumStretch::default() }));
+        assert!(d.drum_stretch(&tools::DrumStretch {
+            time: -0.5,
+            ..tools::DrumStretch::default()
+        }));
         assert_eq!(d.frames(), n / 2);
-        assert!(onsets(&d).iter().zip([0, n / 8, n / 4, 3 * n / 8]).all(|(&a, b)| a.abs_diff(b) < 64), "{:?}", onsets(&d));
+        assert!(
+            onsets(&d)
+                .iter()
+                .zip([0, n / 8, n / 4, 3 * n / 8])
+                .all(|(&a, b)| a.abs_diff(b) < 64),
+            "{:?}",
+            onsets(&d)
+        );
     }
 
     #[test]
@@ -1260,28 +1516,64 @@ mod tests {
         let n = 44100;
         // Noise at 0.005 (−46 dBFS) with two bursts of 0.5.
         let mut r = tools::Rng::new(9);
-        let x: Vec<f32> = (0..n).map(|i| if (10000..15000).contains(&i) || (30000..32000).contains(&i) { 0.5 } else { 0.005 * r.gauss().clamp(-1.0, 1.0) as f32 }).collect();
+        let x: Vec<f32> = (0..n)
+            .map(|i| {
+                if (10000..15000).contains(&i) || (30000..32000).contains(&i) {
+                    0.5
+                } else {
+                    0.005 * r.gauss().clamp(-1.0, 1.0) as f32
+                }
+            })
+            .collect();
         let base = Sample::from_channels(44100, vec![x], Format::Float32);
         let mut d = Doc::default();
         d.sample = Arc::new(base.clone());
         // Gate noise at the default −40 dBFS: the noise far from the bursts goes, the bursts stay.
-        assert!(tools::gate(Arc::make_mut(&mut d.sample), 0, n - 1, tools::GATE_DEFAULT));
+        assert!(tools::gate(
+            Arc::make_mut(&mut d.sample),
+            0,
+            n - 1,
+            tools::GATE_DEFAULT
+        ));
         let s = &d.sample.ch[0];
         assert!(s[..9000].iter().all(|&v| v == 0.0) && s[20000..29000].iter().all(|&v| v == 0.0));
-        assert!(s[10000..15000].iter().all(|&v| v == 0.5) && s[30000..32000].iter().all(|&v| v == 0.5));
-        assert!(s[9950] != 0.0 && s[9950].abs() < 0.005, "the look-ahead opens the gate before the burst");
+        assert!(
+            s[10000..15000].iter().all(|&v| v == 0.5) && s[30000..32000].iter().all(|&v| v == 0.5)
+        );
+        assert!(
+            s[9950] != 0.0 && s[9950].abs() < 0.005,
+            "the look-ahead opens the gate before the burst"
+        );
         // Trim side noise: from the look-ahead before the first burst to the release after the last.
         d.sample = Arc::new(base.clone());
         assert!(d.trim_side_noise(tools::GATE_DEFAULT));
         let (look, tail) = (88, 1323 + 881);
         assert_eq!(d.frames(), 32000 - 10000 + look + tail);
         assert_eq!(d.sample.ch[0][look], 0.5);
-        assert!(!d.trim_side_noise(tools::GATE_DEFAULT), "nothing left to trim");
+        assert!(
+            !d.trim_side_noise(tools::GATE_DEFAULT),
+            "nothing left to trim"
+        );
         // Trim all noise & slice up: the bursts, a region each.
         d.sample = Arc::new(base);
         assert_eq!(d.trim_all_noise(tools::GATE_DEFAULT), 2);
-        let rg: Vec<(String, usize, usize)> = d.sample.cues.iter().map(|c| (c.name.clone(), c.pos, c.len.unwrap())).collect();
-        assert_eq!(rg, vec![("Noise slice 1".to_string(), 0, 5000 + look + tail), ("Noise slice 2".to_string(), 5000 + look + tail, 2000 + look + tail)]);
+        let rg: Vec<(String, usize, usize)> = d
+            .sample
+            .cues
+            .iter()
+            .map(|c| (c.name.clone(), c.pos, c.len.unwrap()))
+            .collect();
+        assert_eq!(
+            rg,
+            vec![
+                ("Noise slice 1".to_string(), 0, 5000 + look + tail),
+                (
+                    "Noise slice 2".to_string(),
+                    5000 + look + tail,
+                    2000 + look + tail
+                )
+            ]
+        );
         assert_eq!(d.frames(), 7000 + 2 * (look + tail));
         // An acquired threshold over the bursts: no sound, nothing done.
         assert_eq!(d.trim_all_noise(0.6), 0);
@@ -1291,7 +1583,9 @@ mod tests {
     fn zero_cross_check_moves_region_ends_to_crossings() {
         let mut d = Doc::default();
         // A 441 Hz sine: crossings every 50 frames.
-        let l: Vec<f32> = (0..4410).map(|i| (std::f64::consts::TAU * i as f64 / 100.0).sin() as f32).collect();
+        let l: Vec<f32> = (0..4410)
+            .map(|i| (std::f64::consts::TAU * i as f64 / 100.0).sin() as f32)
+            .collect();
         d.sample = Arc::new(Sample::from_channels(44100, vec![l], Format::Float32));
         d.select(1010, 2029);
         d.add_cue("rg", true);
@@ -1299,7 +1593,11 @@ mod tests {
         d.add_cue("all", true);
         assert!(d.zero_cross_regions());
         let r: Vec<(usize, usize)> = d.sample.cues.iter().map(|c| (c.pos, c.end())).collect();
-        assert_eq!(r, vec![(1001, 2050), (0, 4409)], "to where the sine turns positive; the whole-sample region stays");
+        assert_eq!(
+            r,
+            vec![(1001, 2050), (0, 4409)],
+            "to where the sine turns positive; the whole-sample region stays"
+        );
         assert_eq!(d.history()[0], "Zero-cross check all regions");
         assert!(!d.zero_cross_regions(), "nothing left to move");
     }
@@ -1314,7 +1612,14 @@ mod tests {
         d.add_cue("mk1", false);
         d.select(600, 699);
         d.add_cue("rg2", true);
-        assert_eq!(d.sample.cues.iter().map(|c| (c.id, c.pos, c.len)).collect::<Vec<_>>(), vec![(1, 100, Some(100)), (2, 500, None), (3, 600, Some(100))]);
+        assert_eq!(
+            d.sample
+                .cues
+                .iter()
+                .map(|c| (c.id, c.pos, c.len))
+                .collect::<Vec<_>>(),
+            vec![(1, 100, Some(100)), (2, 500, None), (3, 600, Some(100))]
+        );
         d.sel = None;
         d.set_loop();
         assert_eq!(d.sample.looped, Some((0, 999)));
@@ -1345,7 +1650,11 @@ mod tests {
     #[test]
     fn envelopes_undo_and_mix_down() {
         let mut d = doc(0);
-        d.sample = Arc::new(Sample::from_channels(44100, vec![vec![0.5; 101], vec![0.5; 101]], Format::Float32));
+        d.sample = Arc::new(Sample::from_channels(
+            44100,
+            vec![vec![0.5; 101], vec![0.5; 101]],
+            Format::Float32,
+        ));
         // Waveform mode: no envelope tools.
         assert!(!d.env_tool("Flip vertically", |e, k, n| {
             e.flip(k, n);
@@ -1357,7 +1666,8 @@ mod tests {
         d.select(20, 80);
         assert!(d.env_points_at(false));
         let n = d.frames();
-        d.edit_env("Move point").move_point(env::VOLUME, n, 1, 20.0, 0.0);
+        d.edit_env("Move point")
+            .move_point(env::VOLUME, n, 1, 20.0, 0.0);
         d.env_mut().move_point(env::VOLUME, n, 2, 50.0, 0.0);
         d.env_mut().move_point(env::VOLUME, n, 3, 80.0, 0.0);
         assert_eq!(d.history(), vec!["Move point", "Add points at selection"]);
@@ -1398,7 +1708,10 @@ mod tests {
     #[test]
     fn paste_mix_envelope_downbeat_and_score() {
         let mut d = Doc::default();
-        d.load(Sample::from_channels(1000, vec![vec![0.2; 100]], Format::Float32), "");
+        d.load(
+            Sample::from_channels(1000, vec![vec![0.2; 100]], Format::Float32),
+            "",
+        );
         // The all-purpose envelope from the bottom (the sample) to the top (the clipboard).
         d.env.move_point(env::ALL, 100, 0, 0.0, 0.0);
         d.env.move_point(env::ALL, 100, 2, 99.0, 1.0);
@@ -1407,7 +1720,13 @@ mod tests {
         assert!(d.paste(&clip, Paste::MixEnv));
         assert_eq!(d.history()[0], "Paste mix (envelope)");
         let c = &d.sample.ch[0];
-        assert!((c[0] - 0.2).abs() < 1e-6 && (c[99] - 0.6).abs() < 1e-6 && (c[50] - 0.4).abs() < 1e-6, "{} {} {}", c[0], c[50], c[99]);
+        assert!(
+            (c[0] - 0.2).abs() < 1e-6 && (c[99] - 0.6).abs() < 1e-6 && (c[50] - 0.4).abs() < 1e-6,
+            "{} {} {}",
+            c[0],
+            c[50],
+            c[99]
+        );
         // Set first downbeat at the cursor; an insert before it moves it.
         d.sel = None;
         d.cursor = 40;
@@ -1435,14 +1754,20 @@ mod tests {
             *v = (0.5 * (std::f64::consts::TAU * 440.0 * i as f64 / rate as f64).sin()) as f32;
         }
         let mut sc = Doc::default();
-        sc.load(Sample::from_channels(rate as u32, vec![x], Format::Float32), "");
+        sc.load(
+            Sample::from_channels(rate as u32, vec![x], Format::Float32),
+            "",
+        );
         sc.cursor = rate / 4;
         sc.set_downbeat();
         let notes = sc.score();
         assert_eq!(notes.len(), 1, "{notes:?}");
         let n = notes[0];
         assert_eq!((n.key, n.velocity), (69, 90));
-        assert!((n.start - 0.25).abs() < 0.05 && (n.end - 1.25).abs() < 0.07, "{n:?}");
+        assert!(
+            (n.start - 0.25).abs() < 0.05 && (n.end - 1.25).abs() < 0.07,
+            "{n:?}"
+        );
         // Notes before the downbeat are left out.
         sc.cursor = rate;
         sc.set_downbeat();

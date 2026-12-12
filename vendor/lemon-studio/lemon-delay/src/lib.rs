@@ -14,8 +14,8 @@ pub mod params;
 pub mod view;
 
 use std::num::NonZeroU32;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use nih_plug::prelude::*;
 use os_engine::effects::delay::{Delay, Settings};
@@ -31,7 +31,10 @@ pub struct Shared {
 
 impl Default for Shared {
     fn default() -> Self {
-        Shared { rate: AtomicU32::new(44100), editor_open: AtomicBool::new(false) }
+        Shared {
+            rate: AtomicU32::new(44100),
+            editor_open: AtomicBool::new(false),
+        }
     }
 }
 
@@ -46,7 +49,13 @@ pub struct LemonDelay {
 
 impl Default for LemonDelay {
     fn default() -> Self {
-        LemonDelay { params: Arc::new(DelayParams::default()), shared: Arc::new(Shared::default()), dsp: None, raw: params::default_state(), raw_seen: u64::MAX }
+        LemonDelay {
+            params: Arc::new(DelayParams::default()),
+            shared: Arc::new(Shared::default()),
+            dsp: None,
+            raw: params::default_state(),
+            raw_seen: u64::MAX,
+        }
     }
 }
 
@@ -76,8 +85,11 @@ impl Plugin for LemonDelay {
     const EMAIL: &'static str = "";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
 
-    const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] =
-        &[AudioIOLayout { main_input_channels: NonZeroU32::new(2), main_output_channels: NonZeroU32::new(2), ..AudioIOLayout::const_default() }];
+    const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] = &[AudioIOLayout {
+        main_input_channels: NonZeroU32::new(2),
+        main_output_channels: NonZeroU32::new(2),
+        ..AudioIOLayout::const_default()
+    }];
     const SAMPLE_ACCURATE_AUTOMATION: bool = false;
 
     type SysExMessage = ();
@@ -89,11 +101,21 @@ impl Plugin for LemonDelay {
 
     #[cfg(feature = "editor")]
     fn editor(&mut self, _async_executor: AsyncExecutor<Self>) -> Option<Box<dyn Editor>> {
-        Some(Box::new(editor::DelayEditor::new(self.params.clone(), self.shared.clone())))
+        Some(Box::new(editor::DelayEditor::new(
+            self.params.clone(),
+            self.shared.clone(),
+        )))
     }
 
-    fn initialize(&mut self, _layout: &AudioIOLayout, config: &BufferConfig, _ctx: &mut impl InitContext<Self>) -> bool {
-        self.shared.rate.store(config.sample_rate as u32, Ordering::Relaxed);
+    fn initialize(
+        &mut self,
+        _layout: &AudioIOLayout,
+        config: &BufferConfig,
+        _ctx: &mut impl InitContext<Self>,
+    ) -> bool {
+        self.shared
+            .rate
+            .store(config.sample_rate as u32, Ordering::Relaxed);
         self.raw_seen = u64::MAX;
         let s = self.settings();
         let rate = config.sample_rate.round() as u32;
@@ -113,9 +135,16 @@ impl Plugin for LemonDelay {
         }
     }
 
-    fn process(&mut self, buffer: &mut Buffer, _aux: &mut AuxiliaryBuffers, ctx: &mut impl ProcessContext<Self>) -> ProcessStatus {
+    fn process(
+        &mut self,
+        buffer: &mut Buffer,
+        _aux: &mut AuxiliaryBuffers,
+        ctx: &mut impl ProcessContext<Self>,
+    ) -> ProcessStatus {
         let s = self.settings();
-        let Some(dsp) = &mut self.dsp else { return ProcessStatus::Normal };
+        let Some(dsp) = &mut self.dsp else {
+            return ProcessStatus::Normal;
+        };
         dsp.set(&s);
         if let Some(bpm) = ctx.transport().tempo {
             dsp.set_tempo(bpm);
@@ -136,12 +165,17 @@ impl ClapPlugin for LemonDelay {
     const CLAP_DESCRIPTION: Option<&'static str> = Some("Lemon Studio's stereo delay");
     const CLAP_MANUAL_URL: Option<&'static str> = None;
     const CLAP_SUPPORT_URL: Option<&'static str> = None;
-    const CLAP_FEATURES: &'static [ClapFeature] = &[ClapFeature::AudioEffect, ClapFeature::Delay, ClapFeature::Stereo];
+    const CLAP_FEATURES: &'static [ClapFeature] = &[
+        ClapFeature::AudioEffect,
+        ClapFeature::Delay,
+        ClapFeature::Stereo,
+    ];
 }
 
 impl Vst3Plugin for LemonDelay {
     const VST3_CLASS_ID: [u8; 16] = *b"LemonStudioDelay";
-    const VST3_SUBCATEGORIES: &'static [Vst3SubCategory] = &[Vst3SubCategory::Fx, Vst3SubCategory::Delay];
+    const VST3_SUBCATEGORIES: &'static [Vst3SubCategory] =
+        &[Vst3SubCategory::Fx, Vst3SubCategory::Delay];
 }
 
 // Built as a plugin module: the C entry points hosts look for. Linked into Lemon Studio (`linked` feature): only the
@@ -168,7 +202,10 @@ mod tests {
         params::set_field(&mut fl, TIME + 1, 0);
         let p = DelayParams::default();
         p.set_raw(fl.clone());
-        let mut d = LemonDelay { params: Arc::new(p), ..LemonDelay::default() };
+        let mut d = LemonDelay {
+            params: Arc::new(p),
+            ..LemonDelay::default()
+        };
         // The parameter is at its default, the stored field differs: the parameter wins (it was edited).
         assert_eq!(d.settings().v[TIME], params::START[TIME]);
         // Once the parameter shows the stored value's knob position, the stored value plays.

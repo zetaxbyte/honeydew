@@ -74,16 +74,29 @@ impl Default for Sample {
 
 impl Sample {
     pub fn new(rate: u32, channels: usize, format: Format) -> Sample {
-        Sample { rate, ch: vec![Vec::new(); channels.clamp(1, 2)], format, cues: Vec::new(), looped: None, note: 60, tempo: 0.0, downbeat: 0 }
+        Sample {
+            rate,
+            ch: vec![Vec::new(); channels.clamp(1, 2)],
+            format,
+            cues: Vec::new(),
+            looped: None,
+            note: 60,
+            tempo: 0.0,
+            downbeat: 0,
+        }
     }
 
     pub fn from_channels(rate: u32, ch: Vec<Vec<f32>>, format: Format) -> Sample {
         let mut s = Sample::new(rate, ch.len(), format);
         let n = ch.iter().map(Vec::len).min().unwrap_or(0);
-        s.ch = ch.into_iter().take(2).map(|mut c| {
-            c.truncate(n);
-            c
-        }).collect();
+        s.ch = ch
+            .into_iter()
+            .take(2)
+            .map(|mut c| {
+                c.truncate(n);
+                c
+            })
+            .collect();
         if s.ch.is_empty() {
             s.ch.push(Vec::new());
         }
@@ -108,7 +121,11 @@ impl Sample {
 
     /// The length in beats, as `acid` stores it: at the sample's tempo, or at 120 BPM with none set, rounded down.
     pub fn beats(&self) -> u32 {
-        let bpm = if self.tempo > 0.0 { self.tempo as f64 } else { 120.0 };
+        let bpm = if self.tempo > 0.0 {
+            self.tempo as f64
+        } else {
+            120.0
+        };
         (self.seconds() * bpm / 60.0 + 1e-9).floor() as u32
     }
 
@@ -119,7 +136,12 @@ impl Sample {
 
     pub fn add_cue(&mut self, name: &str, pos: usize, len: Option<usize>) -> u32 {
         let id = self.next_id();
-        self.cues.push(Cue { id, name: name.to_string(), pos, len });
+        self.cues.push(Cue {
+            id,
+            name: name.to_string(),
+            pos,
+            len,
+        });
         id
     }
 
@@ -143,7 +165,10 @@ impl Sample {
             return 0.0;
         }
         let b = b.min(n - 1);
-        self.ch.iter().flat_map(|c| c[a..=b].iter()).fold(0.0f32, |m, v| m.max(v.abs()))
+        self.ch
+            .iter()
+            .flat_map(|c| c[a..=b].iter())
+            .fold(0.0f32, |m, v| m.max(v.abs()))
     }
 
     /// Rounds every value to 16 bits (Format > 16Bit int keeps what a 16-bit file would).
@@ -176,7 +201,11 @@ impl Sample {
                 None => c.pos = mv(c.pos),
                 Some(len) => {
                     let (a, b) = (c.pos, c.pos + len.max(1) - 1);
-                    let (na, nb) = if delta >= 0 && a < at && b >= at { (a, b + delta as usize) } else { (mv(a), mv(b + 1).saturating_sub(1).max(mv(a))) };
+                    let (na, nb) = if delta >= 0 && a < at && b >= at {
+                        (a, b + delta as usize)
+                    } else {
+                        (mv(a), mv(b + 1).saturating_sub(1).max(mv(a)))
+                    };
                     c.pos = na;
                     let l = nb + 1 - na;
                     c.len = Some(l.max(1));
@@ -185,7 +214,11 @@ impl Sample {
         }
         if let Some((a, b)) = self.looped {
             let na = mv(a);
-            let nb = if delta >= 0 && a < at && b >= at { b + delta as usize } else { mv(b + 1).saturating_sub(1) };
+            let nb = if delta >= 0 && a < at && b >= at {
+                b + delta as usize
+            } else {
+                mv(b + 1).saturating_sub(1)
+            };
             self.looped = if nb >= na { Some((na, nb)) } else { None };
         }
         self.downbeat = mv(self.downbeat);

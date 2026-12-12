@@ -59,9 +59,16 @@ pub fn move_point(m: &mut Map, i: usize, x: f64, level: f64) {
 pub fn insert_point(m: &mut Map, x: f64, level: f64) -> usize {
     let mut xs = places(m);
     let x = x.clamp(0.0, 1.0);
-    let i = xs.iter().rposition(|&p| p <= x).map_or(1, |k| k + 1).clamp(1, xs.len().max(1));
+    let i = xs
+        .iter()
+        .rposition(|&p| p <= x)
+        .map_or(1, |k| k + 1)
+        .clamp(1, xs.len().max(1));
     xs.insert(i, x);
-    let p = MapPoint { rest: NEW_REST, ..MapPoint::new(0.0, level.clamp(0.0, 1.0)) };
+    let p = MapPoint {
+        rest: NEW_REST,
+        ..MapPoint::new(0.0, level.clamp(0.0, 1.0))
+    };
     m.points.insert(i, p);
     set_places(m, &xs);
     i

@@ -87,10 +87,13 @@ impl Analyzer {
         let n = samples.len().next_power_of_two().min(samples.len().max(2));
         if n != self.size {
             self.size = n;
-            self.window = (0..n).map(|i| 0.5 - 0.5 * (2.0 * PI * i as f32 / n as f32).cos()).collect();
+            self.window = (0..n)
+                .map(|i| 0.5 - 0.5 * (2.0 * PI * i as f32 / n as f32).cos())
+                .collect();
         }
         self.re.clear();
-        self.re.extend(samples.iter().zip(&self.window).map(|(x, w)| x * w));
+        self.re
+            .extend(samples.iter().zip(&self.window).map(|(x, w)| x * w));
         self.im.clear();
         self.im.resize(n, 0.0);
         fft(&mut self.re, &mut self.im);
@@ -158,7 +161,9 @@ impl Reader {
             self.wait = wait.max(self.wait * 0.9f64.powf(wait));
             (self.written, self.since) = (written, Some(now));
         }
-        let step = self.at.map_or(f64::INFINITY, |at| now.duration_since(at).as_secs_f64() * rate);
+        let step = self.at.map_or(f64::INFINITY, |at| {
+            now.duration_since(at).as_secs_f64() * rate
+        });
         let newest = written as f64;
         self.pos = (self.pos + step).clamp(newest - (self.wait * rate).min(most as f64), newest);
         self.at = Some(now);
@@ -177,7 +182,8 @@ mod tests {
         let (rate, block, read) = (48_000.0, 960, 1_440);
         let start = Instant::now();
         let waits = [3, 1, 5, 2, 4, 1, 1, 5, 3, 2];
-        let (mut reader, mut written, mut wake, mut woke, mut last) = (Reader::default(), 0, 0, 0, 0);
+        let (mut reader, mut written, mut wake, mut woke, mut last) =
+            (Reader::default(), 0, 0, 0, 0);
         for tick in 0..200 {
             let now = tick * read;
             // Each wake writes every block its buffer lacks: it holds the next 100 ms.
@@ -193,7 +199,10 @@ mod tests {
             assert!(end <= written);
             if tick >= 15 {
                 let step = end - last;
-                assert!((1_400..=1_480).contains(&step), "tick {tick}: {last} to {end} ({written} written)");
+                assert!(
+                    (1_400..=1_480).contains(&step),
+                    "tick {tick}: {last} to {end} ({written} written)"
+                );
             }
             last = end;
         }
@@ -203,13 +212,26 @@ mod tests {
     fn a_sine_shows_at_its_frequency() {
         let rate = 44100.0;
         let n = 4096;
-        let s: Vec<f32> = (0..n).map(|i| (2.0 * PI * 1000.0 * i as f32 / rate).sin()).collect();
+        let s: Vec<f32> = (0..n)
+            .map(|i| (2.0 * PI * 1000.0 * i as f32 / rate).sin())
+            .collect();
         let mut a = Analyzer::default();
-        let look = Look { precision: 1, slope: 0, smoothing: 0, average: false };
+        let look = Look {
+            precision: 1,
+            slope: 0,
+            smoothing: 0,
+            average: false,
+        };
         a.update(&s, rate, 500, &look);
-        let peak = (0..500).max_by(|&x, &y| a.cols[x].total_cmp(&a.cols[y])).unwrap();
+        let peak = (0..500)
+            .max_by(|&x, &y| a.cols[x].total_cmp(&a.cols[y]))
+            .unwrap();
         let hz = freq_hz(peak as f64 / 500.0);
         assert!((hz - 1000.0).abs() < 40.0, "{hz}");
-        assert!(a.cols[peak] > -3.0 && a.cols[peak] < 1.0, "{}", a.cols[peak]);
+        assert!(
+            a.cols[peak] > -3.0 && a.cols[peak] < 1.0,
+            "{}",
+            a.cols[peak]
+        );
     }
 }

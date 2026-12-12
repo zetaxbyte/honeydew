@@ -14,14 +14,14 @@
 #![allow(semicolon_in_expressions_from_non_local_macros)]
 
 use std::num::NonZeroU32;
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
-use lemon_small_fx::params::FxParams;
-use lemon_small_fx::vocoder::{self as vc, SPEC};
 #[cfg(feature = "editor")]
 use lemon_small_fx::editor;
-use lemon_small_fx::{Shared, MAX};
+use lemon_small_fx::params::FxParams;
+use lemon_small_fx::vocoder::{self as vc, SPEC};
+use lemon_small_fx::{MAX, Shared};
 use nih_plug::prelude::*;
 use os_engine::effects::vocoder::{Settings, Vocoder};
 
@@ -82,7 +82,13 @@ impl LemonVocoder {
     }
 
     fn reserve(&mut self, n: usize) {
-        for v in self.own.iter_mut().chain(self.side.iter_mut()).chain(self.out.iter_mut()).chain(std::iter::once(&mut self.silent)) {
+        for v in self
+            .own
+            .iter_mut()
+            .chain(self.side.iter_mut())
+            .chain(self.out.iter_mut())
+            .chain(std::iter::once(&mut self.silent))
+        {
             v.clear();
             v.resize(n, 0.0);
         }
@@ -101,7 +107,10 @@ impl Plugin for LemonVocoder {
         main_input_channels: NonZeroU32::new(2),
         main_output_channels: NonZeroU32::new(2),
         aux_input_ports: &[new_nonzero_u32(2)],
-        names: PortNames { aux_inputs: &["Sidechain"], ..PortNames::const_default() },
+        names: PortNames {
+            aux_inputs: &["Sidechain"],
+            ..PortNames::const_default()
+        },
         ..AudioIOLayout::const_default()
     }];
     const SAMPLE_ACCURATE_AUTOMATION: bool = false;
@@ -115,10 +124,19 @@ impl Plugin for LemonVocoder {
 
     #[cfg(feature = "editor")]
     fn editor(&mut self, _async_executor: AsyncExecutor<Self>) -> Option<Box<dyn Editor>> {
-        Some(Box::new(editor::FxEditor::new(SPEC, self.params.clone(), self.shared.clone())))
+        Some(Box::new(editor::FxEditor::new(
+            SPEC,
+            self.params.clone(),
+            self.shared.clone(),
+        )))
     }
 
-    fn initialize(&mut self, _layout: &AudioIOLayout, config: &BufferConfig, _ctx: &mut impl InitContext<Self>) -> bool {
+    fn initialize(
+        &mut self,
+        _layout: &AudioIOLayout,
+        config: &BufferConfig,
+        _ctx: &mut impl InitContext<Self>,
+    ) -> bool {
         let rate = config.sample_rate.round() as u32;
         self.shared.rate.store(rate, Ordering::Relaxed);
         self.raw_seen = u64::MAX;
@@ -132,7 +150,12 @@ impl Plugin for LemonVocoder {
         self.dsp.reset();
     }
 
-    fn process(&mut self, buffer: &mut Buffer, aux: &mut AuxiliaryBuffers, _ctx: &mut impl ProcessContext<Self>) -> ProcessStatus {
+    fn process(
+        &mut self,
+        buffer: &mut Buffer,
+        aux: &mut AuxiliaryBuffers,
+        _ctx: &mut impl ProcessContext<Self>,
+    ) -> ProcessStatus {
         self.apply();
         let n = buffer.samples();
         if self.own[0].len() < n {
@@ -144,7 +167,11 @@ impl Plugin for LemonVocoder {
         }
         self.own[0][..n].copy_from_slice(&main[0][..n]);
         self.own[1][..n].copy_from_slice(&main[1][..n]);
-        let side = aux.inputs.first().map(|b| b.as_slice_immutable()).filter(|s| s.len() >= 2);
+        let side = aux
+            .inputs
+            .first()
+            .map(|b| b.as_slice_immutable())
+            .filter(|s| s.len() >= 2);
         match side {
             Some(s) => {
                 self.side[0][..n].copy_from_slice(&s[0][..n]);
@@ -155,7 +182,11 @@ impl Plugin for LemonVocoder {
                 self.side[1][..n].fill(0.0);
             }
         }
-        let (m, c) = self.now.routing().pick((&self.own[0][..n], &self.own[1][..n]), (&self.side[0][..n], &self.side[1][..n]), &self.silent[..n]);
+        let (m, c) = self.now.routing().pick(
+            (&self.own[0][..n], &self.own[1][..n]),
+            (&self.side[0][..n], &self.side[1][..n]),
+            &self.silent[..n],
+        );
         let [ol, or] = &mut self.out;
         self.dsp.process(m, c, (&mut ol[..n], &mut or[..n]));
         main[0][..n].copy_from_slice(&self.out[0][..n]);

@@ -35,7 +35,11 @@ pub fn frame_size(rate: u32) -> usize {
     let want = rate as f64 * 0.046;
     let lo = (want as usize).next_power_of_two().max(256) / 2;
     let hi = lo * 2;
-    if (want - lo as f64).abs() <= (hi as f64 - want).abs() { lo.max(256) } else { hi }
+    if (want - lo as f64).abs() <= (hi as f64 - want).abs() {
+        lo.max(256)
+    } else {
+        hi
+    }
 }
 
 /// A signal's short-time spectra: `frames` frames of `n / 2 + 1` bins each, real and imaginary parts.
@@ -48,7 +52,9 @@ pub struct Stft {
 }
 
 fn window(n: usize) -> Vec<f32> {
-    (0..n).map(|i| (0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / n as f64).cos()) as f32).collect()
+    (0..n)
+        .map(|i| (0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / n as f64).cos()) as f32)
+        .collect()
 }
 
 impl Stft {
@@ -59,7 +65,10 @@ impl Stft {
     /// Frame `t`'s bins (real, imaginary).
     pub fn frame(&mut self, t: usize) -> (&mut [f32], &mut [f32]) {
         let b = self.bins();
-        (&mut self.re[t * b..(t + 1) * b], &mut self.im[t * b..(t + 1) * b])
+        (
+            &mut self.re[t * b..(t + 1) * b],
+            &mut self.im[t * b..(t + 1) * b],
+        )
     }
 
     pub fn analyze(x: &[f32], n: usize) -> Stft {
@@ -75,14 +84,24 @@ impl Stft {
             let start = (t * hop) as isize - n as isize;
             for i in 0..n {
                 let j = start + i as isize;
-                fr[i] = if j >= 0 && (j as usize) < x.len() { x[j as usize] * w[i] } else { 0.0 };
+                fr[i] = if j >= 0 && (j as usize) < x.len() {
+                    x[j as usize] * w[i]
+                } else {
+                    0.0
+                };
             }
             fi.fill(0.0);
             fft.run(&mut fr, &mut fi);
             re[t * b..(t + 1) * b].copy_from_slice(&fr[..b]);
             im[t * b..(t + 1) * b].copy_from_slice(&fi[..b]);
         }
-        Stft { n, frames, re, im, len: x.len() }
+        Stft {
+            n,
+            frames,
+            re,
+            im,
+            len: x.len(),
+        }
     }
 
     /// The signal back, as long as the one analyzed.
@@ -127,7 +146,11 @@ pub fn curve_at(p: &[Point], x: f64, smooth: bool) -> f32 {
     }
     let slope = |i: usize| {
         let (a, b) = (p[i.saturating_sub(1)], p[(i + 1).min(p.len() - 1)]);
-        if b.pos > a.pos { (b.v - a.v) as f64 / (b.pos - a.pos) } else { 0.0 }
+        if b.pos > a.pos {
+            (b.v - a.v) as f64 / (b.pos - a.pos)
+        } else {
+            0.0
+        }
     };
     for (i, w) in p.windows(2).enumerate() {
         let (a, b) = (w[0], w[1]);
@@ -153,11 +176,25 @@ pub fn curve_at(p: &[Point], x: f64, smooth: bool) -> f32 {
 
 /// The default curves: Equalize's flat line with three points, Blur's bell with five.
 pub fn flat_curve() -> Vec<Point> {
-    [0.0, 0.5, 1.0].iter().map(|&pos| Point { pos, v: 0.5, smooth: false }).collect()
+    [0.0, 0.5, 1.0]
+        .iter()
+        .map(|&pos| Point {
+            pos,
+            v: 0.5,
+            smooth: false,
+        })
+        .collect()
 }
 
 pub fn bell_curve() -> Vec<Point> {
-    [(0.0, 0.0), (0.25, 0.5), (0.5, 1.0), (0.75, 0.5), (1.0, 0.0)].iter().map(|&(pos, v)| Point { pos, v, smooth: false }).collect()
+    [(0.0, 0.0), (0.25, 0.5), (0.5, 1.0), (0.75, 0.5), (1.0, 0.0)]
+        .iter()
+        .map(|&(pos, v)| Point {
+            pos,
+            v,
+            smooth: false,
+        })
+        .collect()
 }
 
 /// The equalizer's frequency axis: x (0 to 1) to Hz, 20 Hz to 20 kHz on a log scale, and back.
@@ -166,7 +203,11 @@ pub fn eq_hz(x: f64) -> f64 {
 }
 
 pub fn eq_x(hz: f64) -> f64 {
-    if hz <= 20.0 { 0.0 } else { ((hz / 20.0).log10() / 3.0).min(1.0) }
+    if hz <= 20.0 {
+        0.0
+    } else {
+        ((hz / 20.0).log10() / 3.0).min(1.0)
+    }
 }
 
 /// An equalizer curve height as dB.
@@ -183,7 +224,10 @@ pub struct Equalize {
 
 impl Default for Equalize {
     fn default() -> Self {
-        Equalize { mix: 1.0, smooth: true }
+        Equalize {
+            mix: 1.0,
+            smooth: true,
+        }
     }
 }
 
@@ -198,7 +242,11 @@ pub struct Blur {
 
 impl Default for Blur {
     fn default() -> Self {
-        Blur { amount: 0.5, offset: 0.0, mix: 1.0 }
+        Blur {
+            amount: 0.5,
+            offset: 0.0,
+            mix: 1.0,
+        }
     }
 }
 
@@ -219,7 +267,11 @@ pub struct Denoise {
 
 impl Default for Denoise {
     fn default() -> Self {
-        Denoise { threshold: 0.25, amount: 0.5, noise_only: false }
+        Denoise {
+            threshold: 0.25,
+            amount: 0.5,
+            noise_only: false,
+        }
     }
 }
 
@@ -251,7 +303,11 @@ pub fn acquire(ch: &[&[f32]], rate: u32) -> Profile {
         .map(|x| {
             let s = Stft::analyze(x, n);
             let b = s.bins();
-            let inner: Vec<usize> = if s.frames > 8 { (4..s.frames - 4).collect() } else { (0..s.frames).collect() };
+            let inner: Vec<usize> = if s.frames > 8 {
+                (4..s.frames - 4).collect()
+            } else {
+                (0..s.frames).collect()
+            };
             let mut m = vec![0f32; b];
             for &t in &inner {
                 for k in 0..b {
@@ -292,8 +348,22 @@ pub fn equalize(x: &[f32], rate: u32, curve: &[Point], eq: &Equalize) -> Vec<f32
 /// negative), summing to 1.
 pub fn blur_kernel(curve: &[Point], b: &Blur, rate: u32, hop: usize) -> (isize, Vec<f32>) {
     let len = ((b.seconds() * rate as f64 / hop as f64).round() as usize).max(1);
-    let first = (-((1.0 - b.offset.clamp(-1.0, 1.0) as f64) / 2.0 * (len - 1) as f64)).round() as isize;
-    let mut w: Vec<f32> = (0..len).map(|i| curve_at(curve, if len == 1 { 0.5 } else { i as f64 / (len - 1) as f64 }, true).max(0.0)).collect();
+    let first =
+        (-((1.0 - b.offset.clamp(-1.0, 1.0) as f64) / 2.0 * (len - 1) as f64)).round() as isize;
+    let mut w: Vec<f32> = (0..len)
+        .map(|i| {
+            curve_at(
+                curve,
+                if len == 1 {
+                    0.5
+                } else {
+                    i as f64 / (len - 1) as f64
+                },
+                true,
+            )
+            .max(0.0)
+        })
+        .collect();
     let sum: f32 = w.iter().sum();
     if sum <= 0.0 {
         w = vec![0.0; len];
@@ -325,7 +395,11 @@ pub fn blur(x: &[f32], rate: u32, curve: &[Point], b: &Blur) -> Vec<f32> {
                 }
             }
             let a = mag[t * bins + k];
-            let (c, si) = if a > 1e-12 { (re[k] / a, im[k] / a) } else { (1.0, 0.0) };
+            let (c, si) = if a > 1e-12 {
+                (re[k] / a, im[k] / a)
+            } else {
+                (1.0, 0.0)
+            };
             re[k] = (1.0 - mix) * re[k] + mix * m * c;
             im[k] = (1.0 - mix) * im[k] + mix * m * si;
         }
@@ -359,7 +433,11 @@ pub fn denoise(x: &[f32], rate: u32, prof: &[f32], d: &Denoise) -> Vec<f32> {
             let p = pw[lo..=hi].iter().sum::<f32>() / (hi + 1 - lo) as f32;
             let noise = (prof[k] * thr).powi(2);
             let snr = p / noise.max(1e-30);
-            let g = if snr > 1.0 { ((snr - 1.0) / snr).sqrt().max(floor) } else { floor };
+            let g = if snr > 1.0 {
+                ((snr - 1.0) / snr).sqrt().max(floor)
+            } else {
+                floor
+            };
             let g = g.max(prev[k] * release).min(1.0);
             prev[k] = g;
             let g = if d.noise_only { 1.0 - g } else { g };
@@ -388,7 +466,14 @@ impl Curve {
     pub const MAX: usize = 16;
 
     pub fn from_points(p: &[Point]) -> Curve {
-        let mut c = Curve { n: 0, p: [Point { pos: 0.0, v: 0.5, smooth: false }; Curve::MAX] };
+        let mut c = Curve {
+            n: 0,
+            p: [Point {
+                pos: 0.0,
+                v: 0.5,
+                smooth: false,
+            }; Curve::MAX],
+        };
         for q in p.iter().take(Curve::MAX) {
             c.p[c.n] = *q;
             c.n += 1;
@@ -414,9 +499,18 @@ impl Curve {
             return None;
         }
         let x = x.clamp(0.0, 1.0);
-        let i = self.points().iter().position(|q| q.pos > x).unwrap_or(self.n - 1).max(1);
+        let i = self
+            .points()
+            .iter()
+            .position(|q| q.pos > x)
+            .unwrap_or(self.n - 1)
+            .max(1);
         self.p.copy_within(i..self.n, i + 1);
-        self.p[i] = Point { pos: x, v: v.clamp(0.0, 1.0), smooth: false };
+        self.p[i] = Point {
+            pos: x,
+            v: v.clamp(0.0, 1.0),
+            smooth: false,
+        };
         self.n += 1;
         Some(i)
     }
@@ -433,7 +527,11 @@ impl Curve {
         } else {
             x.clamp(self.p[i - 1].pos, self.p[i + 1].pos)
         };
-        self.p[i] = Point { pos, v: v.clamp(0.0, 1.0), smooth: false };
+        self.p[i] = Point {
+            pos,
+            v: v.clamp(0.0, 1.0),
+            smooth: false,
+        };
     }
 
     /// Removes point `i` (not an end); whether it went.
@@ -465,7 +563,15 @@ pub struct Clean {
 
 impl Default for Clean {
     fn default() -> Self {
-        Clean { denoise: Denoise::default(), declip: false, level: 0.9, mode: ClipMode::General, safe: false, declick: false, sensitivity: 0.5 }
+        Clean {
+            denoise: Denoise::default(),
+            declip: false,
+            level: 0.9,
+            mode: ClipMode::General,
+            safe: false,
+            declick: false,
+            sensitivity: 0.5,
+        }
     }
 }
 
@@ -495,7 +601,8 @@ impl ClipMode {
     }
 
     pub fn next(self) -> ClipMode {
-        ClipMode::ALL[(ClipMode::ALL.iter().position(|&m| m == self).unwrap_or(0) + 1) % ClipMode::ALL.len()]
+        ClipMode::ALL
+            [(ClipMode::ALL.iter().position(|&m| m == self).unwrap_or(0) + 1) % ClipMode::ALL.len()]
     }
 }
 
@@ -509,14 +616,21 @@ const SAFE_OVER: f32 = std::f32::consts::SQRT_2;
 fn redraw(x: &[f32], i: usize, j: usize) -> Vec<(usize, f32)> {
     let (p0, p1) = (x[i - 1] as f64, x[j] as f64);
     let len = (j - (i - 1)) as f64;
-    let (m0, m1) = ((x[i - 1] - x[i - 2]) as f64 * len, (x[j + 1] - x[j]) as f64 * len);
-    (i..j).map(move |k| {
-        let t = (k + 1 - i) as f64 / len;
-        let (t2, t3) = (t * t, t * t * t);
-        let h = (2.0 * t3 - 3.0 * t2 + 1.0) * p0 + (t3 - 2.0 * t2 + t) * m0 + (-2.0 * t3 + 3.0 * t2) * p1 + (t3 - t2) * m1;
-        (k, h as f32)
-    })
-    .collect()
+    let (m0, m1) = (
+        (x[i - 1] - x[i - 2]) as f64 * len,
+        (x[j + 1] - x[j]) as f64 * len,
+    );
+    (i..j)
+        .map(move |k| {
+            let t = (k + 1 - i) as f64 / len;
+            let (t2, t3) = (t * t, t * t * t);
+            let h = (2.0 * t3 - 3.0 * t2 + 1.0) * p0
+                + (t3 - 2.0 * t2 + t) * m0
+                + (-2.0 * t3 + 3.0 * t2) * p1
+                + (t3 - t2) * m1;
+            (k, h as f32)
+        })
+        .collect()
 }
 
 impl Clean {
@@ -551,14 +665,22 @@ pub fn declip_with(x: &mut [f32], limit: f32, mode: ClipMode, safe: Option<u32>)
         while j < n && x[j].abs() >= limit && x[j].signum() == sign && same(x[j]) {
             j += 1;
         }
-        let (min, reach) = if mode == ClipMode::Soft { (1, 1) } else { (2, 0) };
+        let (min, reach) = if mode == ClipMode::Soft {
+            (1, 1)
+        } else {
+            (2, 0)
+        };
         let ok = j - i >= min && longest.is_none_or(|m| j - i <= m);
         // Samples i..j are clipped: redraw them (and `reach` more on each side) when both sides are there.
         let (a, b) = (i.saturating_sub(reach), j + reach);
         if ok && i >= reach && a >= 2 && b + 1 < n {
             let new = redraw(x, a, b);
             for (k, h) in new {
-                let mut h = if h.abs() < limit && (i..j).contains(&k) { limit * sign } else { h };
+                let mut h = if h.abs() < limit && (i..j).contains(&k) {
+                    limit * sign
+                } else {
+                    h
+                };
                 if safe.is_some() {
                     let cap = (limit * SAFE_OVER).min(1.0).max(limit);
                     h = h.clamp(-cap, cap);
@@ -585,7 +707,15 @@ pub fn declick(x: &mut [f32], rate: u32, sensitivity: f32) -> usize {
         return 0;
     }
     let k = 40.0 * (5.0f64 / 40.0).powf(f64::from(sensitivity.clamp(0.0, 1.0)));
-    let d: Vec<f64> = (0..n).map(|i| if i == 0 || i + 1 == n { 0.0 } else { (f64::from(x[i - 1]) - 2.0 * f64::from(x[i]) + f64::from(x[i + 1])).abs() }).collect();
+    let d: Vec<f64> = (0..n)
+        .map(|i| {
+            if i == 0 || i + 1 == n {
+                0.0
+            } else {
+                (f64::from(x[i - 1]) - 2.0 * f64::from(x[i]) + f64::from(x[i + 1])).abs()
+            }
+        })
+        .collect();
     let half = ((f64::from(rate) * CLICK_WINDOW_S / 2.0).round() as usize).max(4);
     let longest = ((f64::from(rate) * CLICK_MAX_S).round() as usize).max(4);
     // A running sum for the local mean.
@@ -626,7 +756,12 @@ pub fn declick(x: &mut [f32], rate: u32, sensitivity: f32) -> usize {
 
 /// Runs `f` on frames `a..=b` of each channel with a frame of context on both sides (where the sample has it), and
 /// writes back only `a..=b`: the tools hear the audio around the selection, as Edison's "Use data outside selection".
-pub fn in_context(s: &mut crate::sample::Sample, a: usize, b: usize, mut f: impl FnMut(usize, &[f32]) -> Vec<f32>) {
+pub fn in_context(
+    s: &mut crate::sample::Sample,
+    a: usize,
+    b: usize,
+    mut f: impl FnMut(usize, &[f32]) -> Vec<f32>,
+) {
     let ctx = frame_size(s.rate);
     for (c, ch) in s.ch.iter_mut().enumerate() {
         let lo = a.saturating_sub(ctx);
@@ -637,7 +772,13 @@ pub fn in_context(s: &mut crate::sample::Sample, a: usize, b: usize, mut f: impl
 }
 
 /// Equalize... over frames `a..=b`.
-pub fn equalize_range(s: &mut crate::sample::Sample, a: usize, b: usize, curve: &Curve, eq: &Equalize) {
+pub fn equalize_range(
+    s: &mut crate::sample::Sample,
+    a: usize,
+    b: usize,
+    curve: &Curve,
+    eq: &Equalize,
+) {
     let rate = s.rate;
     in_context(s, a, b, |_, x| equalize(x, rate, curve.points(), eq));
 }
@@ -650,10 +791,19 @@ pub fn blur_range(s: &mut crate::sample::Sample, a: usize, b: usize, curve: &Cur
 
 /// Clean up (denoise)... over frames `a..=b`: the denoiser when `prof` is given, then the declipper and the declicker
 /// when they are on.
-pub fn clean_range(s: &mut crate::sample::Sample, a: usize, b: usize, prof: Option<&Profile>, c: &Clean) {
+pub fn clean_range(
+    s: &mut crate::sample::Sample,
+    a: usize,
+    b: usize,
+    prof: Option<&Profile>,
+    c: &Clean,
+) {
     let rate = s.rate;
-    if let Some(p) = prof.filter(|p| p.rate == rate && p.n == frame_size(rate) && !p.mag.is_empty()) {
-        in_context(s, a, b, |k, x| denoise(x, rate, &p.mag[k.min(p.mag.len() - 1)], &c.denoise));
+    if let Some(p) = prof.filter(|p| p.rate == rate && p.n == frame_size(rate) && !p.mag.is_empty())
+    {
+        in_context(s, a, b, |k, x| {
+            denoise(x, rate, &p.mag[k.min(p.mag.len() - 1)], &c.denoise)
+        });
     }
     if c.declip {
         let limit = s.peak(a, b) * c.clip_ratio();
@@ -680,7 +830,9 @@ pub fn columns(mag: &[f32], n: usize, rate: u32, cols: usize) -> Vec<f32> {
         .map(|i| {
             let x = (i as f64 + 0.5) / cols as f64;
             let (lo, hi) = (eq_hz(x - 0.5 / cols as f64), eq_hz(x + 0.5 / cols as f64));
-            let bin = |hz: f64| ((hz * n as f64 / rate.max(1) as f64).round() as usize).min(mag.len() - 1);
+            let bin = |hz: f64| {
+                ((hz * n as f64 / rate.max(1) as f64).round() as usize).min(mag.len() - 1)
+            };
             let (k0, k1) = (bin(lo), bin(hi).max(bin(lo)));
             let m = mag[k0..=k1].iter().cloned().fold(0f32, f32::max) * norm;
             ((20.0 * m.max(1e-9).log10() + 96.0) / 96.0).clamp(0.0, 1.0)
@@ -699,7 +851,9 @@ mod tests {
     }
 
     fn sine(n: usize, hz: f64, rate: u32) -> Vec<f32> {
-        (0..n).map(|i| (std::f64::consts::TAU * hz * i as f64 / rate as f64).sin() as f32 * 0.5).collect()
+        (0..n)
+            .map(|i| (std::f64::consts::TAU * hz * i as f64 / rate as f64).sin() as f32 * 0.5)
+            .collect()
     }
 
     fn rms(x: &[f32]) -> f64 {
@@ -716,7 +870,10 @@ mod tests {
             let x = noise(len, 3);
             let y = Stft::analyze(&x, 2048).synthesize();
             assert_eq!(y.len(), len);
-            assert!(x.iter().zip(&y).all(|(a, b)| (a - b).abs() < 1e-5), "length {len}");
+            assert!(
+                x.iter().zip(&y).all(|(a, b)| (a - b).abs() < 1e-5),
+                "length {len}"
+            );
         }
     }
 
@@ -727,8 +884,14 @@ mod tests {
         let bell = bell_curve();
         assert_eq!(curve_at(&bell, 0.5, true), 1.0);
         assert_eq!(curve_at(&bell, 0.125, false), 0.25);
-        assert!((curve_at(&bell, 0.125, true) - 0.25).abs() < 1e-6, "the bell's first segment is straight");
-        assert!(curve_at(&bell, 0.26, true) - curve_at(&bell, 0.24, true) > 0.03, "no shoulder at the quarter points");
+        assert!(
+            (curve_at(&bell, 0.125, true) - 0.25).abs() < 1e-6,
+            "the bell's first segment is straight"
+        );
+        assert!(
+            curve_at(&bell, 0.26, true) - curve_at(&bell, 0.24, true) > 0.03,
+            "no shoulder at the quarter points"
+        );
         assert!((curve_at(&bell, 0.375, true) - 0.8125).abs() < 1e-6);
         assert!((eq_hz(0.5) - 632.455).abs() < 1e-3);
         assert!((eq_x(2000.0) - 2.0 / 3.0).abs() < 1e-9);
@@ -746,22 +909,54 @@ mod tests {
         let y = equalize(&lo, rate, &flat_curve(), &Equalize::default());
         assert!(lo.iter().zip(&y).all(|(a, b)| (a - b).abs() < 1e-4));
         // A curve from +24 dB at the bottom to −24 dB at the top: the low tone up, the high tone down.
-        let tilt = vec![Point { pos: 0.0, v: 1.0, smooth: false }, Point { pos: 1.0, v: 0.0, smooth: false }];
-        let eq = Equalize { mix: 1.0, smooth: false };
-        let g = |x: &[f32]| 20.0 * (rms(&equalize(x, rate, &tilt, &eq)[4000..40000]) / rms(&x[4000..40000])).log10();
+        let tilt = vec![
+            Point {
+                pos: 0.0,
+                v: 1.0,
+                smooth: false,
+            },
+            Point {
+                pos: 1.0,
+                v: 0.0,
+                smooth: false,
+            },
+        ];
+        let eq = Equalize {
+            mix: 1.0,
+            smooth: false,
+        };
+        let g = |x: &[f32]| {
+            20.0 * (rms(&equalize(x, rate, &tilt, &eq)[4000..40000]) / rms(&x[4000..40000])).log10()
+        };
         let (glo, ghi) = (g(&lo), g(&hi));
         let want = |hz: f64| eq_db(curve_at(&tilt, eq_x(hz), false) as f32 as f32);
         assert!((glo - want(100.0)).abs() < 0.5, "{glo} vs {}", want(100.0));
-        assert!((ghi - want(5000.0)).abs() < 0.5, "{ghi} vs {}", want(5000.0));
+        assert!(
+            (ghi - want(5000.0)).abs() < 0.5,
+            "{ghi} vs {}",
+            want(5000.0)
+        );
         // Mix 0: dry.
-        let y = equalize(&hi, rate, &tilt, &Equalize { mix: 0.0, smooth: false });
+        let y = equalize(
+            &hi,
+            rate,
+            &tilt,
+            &Equalize {
+                mix: 0.0,
+                smooth: false,
+            },
+        );
         assert!(hi.iter().zip(&y).all(|(a, b)| (a - b).abs() < 1e-4));
     }
 
     #[test]
     fn blur_smears_a_click_over_its_length() {
         let rate = 44100;
-        let b = Blur { amount: 0.5, offset: 1.0, mix: 1.0 };
+        let b = Blur {
+            amount: 0.5,
+            offset: 1.0,
+            mix: 1.0,
+        };
         let (first, w) = blur_kernel(&bell_curve(), &b, rate, 512);
         assert_eq!(first, 0, "offset 1: all after");
         assert!((w.iter().sum::<f32>() - 1.0).abs() < 1e-5);
@@ -787,7 +982,11 @@ mod tests {
         let tone = sine(44100, 1000.0, rate);
         let x: Vec<f32> = hiss.iter().zip(&tone).map(|(a, b)| a + b).collect();
         let fresh = noise(44100, 77);
-        let d = Denoise { threshold: 0.25, amount: 1.0, noise_only: false };
+        let d = Denoise {
+            threshold: 0.25,
+            amount: 1.0,
+            noise_only: false,
+        };
         // Noise alone, of the same kind: down by over 18 dB (some of its bins always peak over the threshold).
         let y = denoise(&fresh, rate, &prof.mag[0], &d);
         let down = 20.0 * (rms(&y[4000..40000]) / rms(&fresh[4000..40000])).log10();
@@ -799,8 +998,22 @@ mod tests {
         let resid: Vec<f32> = y.iter().zip(&tone).map(|(a, b)| a - b).collect();
         assert!(rms(&resid[4000..40000]) < 0.3 * rms(&hiss[4000..40000]));
         // Output noise only: what was removed, so the two add back up to the input.
-        let n_only = denoise(&x, rate, &prof.mag[0], &Denoise { noise_only: true, ..d });
-        assert!(x.iter().zip(y.iter().zip(&n_only)).skip(100).take(40000).all(|(a, (b, c))| (a - b - c).abs() < 1e-4));
+        let n_only = denoise(
+            &x,
+            rate,
+            &prof.mag[0],
+            &Denoise {
+                noise_only: true,
+                ..d
+            },
+        );
+        assert!(
+            x.iter()
+                .zip(y.iter().zip(&n_only))
+                .skip(100)
+                .take(40000)
+                .all(|(a, (b, c))| (a - b - c).abs() < 1e-4)
+        );
     }
 
     #[test]
@@ -808,11 +1021,26 @@ mod tests {
         let mut c = Curve::flat();
         assert_eq!(c.points().len(), 3);
         assert_eq!(c.insert(0.25, 0.9), Some(1));
-        assert_eq!(c.points()[1], Point { pos: 0.25, v: 0.9, smooth: false });
+        assert_eq!(
+            c.points()[1],
+            Point {
+                pos: 0.25,
+                v: 0.9,
+                smooth: false
+            }
+        );
         c.move_point(1, 0.8, 0.1);
         assert_eq!(c.points()[1].pos, 0.5, "kept left of its right neighbour");
         c.move_point(0, 0.3, 1.0);
-        assert_eq!(c.points()[0], Point { pos: 0.0, v: 1.0, smooth: false }, "an end moves only up and down");
+        assert_eq!(
+            c.points()[0],
+            Point {
+                pos: 0.0,
+                v: 1.0,
+                smooth: false
+            },
+            "an end moves only up and down"
+        );
         assert!(!c.remove(0) && !c.remove(3));
         assert!(c.remove(1));
         assert_eq!(c.points().len(), 3);
@@ -845,7 +1073,10 @@ mod tests {
         // Digital: the flat tops are found as in General.
         let (mut g, mut d) = (clipped.clone(), clipped.clone());
         let runs = declip_with(&mut g, 0.35 * 0.999, ClipMode::General, None);
-        assert_eq!(declip_with(&mut d, 0.35 * 0.999, ClipMode::Digital, None), runs);
+        assert_eq!(
+            declip_with(&mut d, 0.35 * 0.999, ClipMode::Digital, None),
+            runs
+        );
         assert_eq!(g, d);
         // A sine's own (round) tops over the level: General redraws them, Digital leaves them.
         let mut y = clean.clone();
@@ -859,12 +1090,18 @@ mod tests {
         // Safe: the tops stay within +3 dB of the clip level; a run over 5 ms is left alone.
         let mut f = clipped.clone();
         declip_with(&mut f, 0.35 * 0.999, ClipMode::General, Some(rate));
-        assert!(f.iter().all(|v| v.abs() <= 0.35 * 0.999 * std::f32::consts::SQRT_2 + 1e-6));
+        assert!(
+            f.iter()
+                .all(|v| v.abs() <= 0.35 * 0.999 * std::f32::consts::SQRT_2 + 1e-6)
+        );
         let mut held = vec![0.0f32; 1000];
         held.extend(vec![0.5f32; 441]);
         held.extend(vec![0.0f32; 1000]);
         let before = held.clone();
-        assert_eq!(declip_with(&mut held, 0.45, ClipMode::General, Some(rate)), 0);
+        assert_eq!(
+            declip_with(&mut held, 0.45, ClipMode::General, Some(rate)),
+            0
+        );
         assert_eq!(held, before);
     }
 
@@ -880,7 +1117,12 @@ mod tests {
         let n = declick(&mut x, rate, 0.5);
         assert_eq!(n, 3);
         for at in [5000, 17000, 30001] {
-            assert!((x[at] - clean[at]).abs() < 0.02 && (x[at + 1] - clean[at + 1]).abs() < 0.02, "{} vs {}", x[at], clean[at]);
+            assert!(
+                (x[at] - clean[at]).abs() < 0.02 && (x[at + 1] - clean[at + 1]).abs() < 0.02,
+                "{} vs {}",
+                x[at],
+                clean[at]
+            );
         }
         assert_eq!(x[..4990], clean[..4990]);
         assert_eq!(x[30010..], clean[30010..]);
@@ -895,7 +1137,10 @@ mod tests {
         let rate = 44100;
         let p = acquire(&[&sine(44100, 1000.0, rate)[..]], rate);
         let cols = columns(&p.mag[0], p.n, rate, 300);
-        let peak = cols.iter().enumerate().fold((0, 0f32), |m, (i, v)| if *v > m.1 { (i, *v) } else { m });
+        let peak = cols
+            .iter()
+            .enumerate()
+            .fold((0, 0f32), |m, (i, v)| if *v > m.1 { (i, *v) } else { m });
         assert_eq!(peak.0, (eq_x(1000.0) * 300.0) as usize);
         // A 0.5 sine: −6 dB.
         assert!((peak.1 - 90.0 / 96.0).abs() < 0.03, "{}", peak.1);

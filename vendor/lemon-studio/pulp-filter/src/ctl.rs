@@ -135,7 +135,11 @@ pub fn text(st: &State, k: usize, v: i32) -> String {
                 0 => {
                     let synced = st.filters[f2].arts[t].lfo.flags & os_dsp::curve::SYNCED != 0;
                     let r = lfo_rate(v);
-                    if synced { format!("{r:.2} per beat") } else { format!("{r:.2} Hz") }
+                    if synced {
+                        format!("{r:.2} per beat")
+                    } else {
+                        format!("{r:.2} Hz")
+                    }
                 }
                 _ => pct(f / 128.0 * 100.0),
             },
@@ -167,26 +171,40 @@ pub fn parse(st: &State, k: usize, s: &str, cur: i32) -> Option<i32> {
     if t.starts_with("cent") {
         return Some(0);
     }
-    let num: String = t.chars().take_while(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | '+')).collect();
+    let num: String = t
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | '+'))
+        .collect();
     let x: f64 = num.parse().ok()?;
     let (lo, hi) = range(k);
     // The number a value's text reads as.
     let reads = |v: i32| -> f64 {
         let s = text(st, k, v);
-        let n: String = s.chars().take_while(|c| c.is_ascii_digit() || matches!(c, '.' | '-')).collect();
+        let n: String = s
+            .chars()
+            .take_while(|c| c.is_ascii_digit() || matches!(c, '.' | '-'))
+            .collect();
         let mut r: f64 = n.parse().unwrap_or(0.0);
         if s.ends_with("left") {
             r = -r;
         }
         r
     };
-    let x = if t.ends_with("left") || t.ends_with('l') { -x.abs() } else { x };
+    let x = if t.ends_with("left") || t.ends_with('l') {
+        -x.abs()
+    } else {
+        x
+    };
     let same: Vec<i32> = (lo..=hi).filter(|&v| reads(v) == x).collect();
     if let Some(v) = [cur, default(k)].into_iter().find(|v| same.contains(v)) {
         return Some(v);
     }
     let near = |v: &i32| (amount(k, *v) - x).abs();
-    if same.is_empty() { (lo..=hi).min_by(|a, b| near(a).total_cmp(&near(b))) } else { same.into_iter().min_by(|a, b| near(a).total_cmp(&near(b))) }
+    if same.is_empty() {
+        (lo..=hi).min_by(|a, b| near(a).total_cmp(&near(b)))
+    } else {
+        same.into_iter().min_by(|a, b| near(a).total_cmp(&near(b)))
+    }
 }
 
 #[cfg(test)]
@@ -202,12 +220,18 @@ mod tests {
         assert_eq!(text(&st, control_index(0, C_CUT).unwrap(), 128), "50%");
         assert_eq!(text(&st, control_index(0, C_PAN).unwrap(), 0), "Centered");
         assert_eq!(text(&st, control_index(0, C_PAN).unwrap(), -64), "50% left");
-        assert_eq!(name(&st, control_index(1, C_NEXT).unwrap()), "To next filter");
+        assert_eq!(
+            name(&st, control_index(1, C_NEXT).unwrap()),
+            "To next filter"
+        );
         assert_eq!(name(&st, lfo_index(1, T_CUT, 0)), "LFO speed");
         let p = |k, s| parse(&st, k, s, default(k));
         assert_eq!(p(control_index(0, C_VOL).unwrap(), "50"), Some(64));
         assert_eq!(p(control_index(0, C_PAN).unwrap(), "center"), Some(0));
-        assert_eq!(p(FOLLOW_ATTACK, "25 ms").map(|v| text(&st, FOLLOW_ATTACK, v)), Some("25ms".into()));
+        assert_eq!(
+            p(FOLLOW_ATTACK, "25 ms").map(|v| text(&st, FOLLOW_ATTACK, v)),
+            Some("25ms".into())
+        );
         for k in 0..PARAMS {
             let (lo, hi) = range(k);
             assert!((lo..=hi).contains(&default(k)), "{k}");
@@ -225,6 +249,9 @@ mod tests {
         assert_eq!(parse(&st, k, "50%", 0), Some(128));
         assert_eq!(text(&st, k, 127), "50%");
         assert_eq!(parse(&st, k, "50%", 127), Some(127));
-        assert_eq!(parse(&st, control_index(0, C_PAN).unwrap(), "50% left", 0), Some(-64));
+        assert_eq!(
+            parse(&st, control_index(0, C_PAN).unwrap(), "50% left", 0),
+            Some(-64)
+        );
     }
 }

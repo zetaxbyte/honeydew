@@ -48,7 +48,11 @@ pub struct Settings {
 impl Default for Settings {
     /// A new instance's.
     fn default() -> Self {
-        Settings { knobs: [0; 3], formula: String::new(), tail: NEW_AFTER_KNOBS[1..].to_vec() }
+        Settings {
+            knobs: [0; 3],
+            formula: String::new(),
+            tail: NEW_AFTER_KNOBS[1..].to_vec(),
+        }
     }
 }
 
@@ -58,8 +62,16 @@ impl Settings {
     pub fn from_state(state: &[u8]) -> Option<Settings> {
         let v = super::ints::<4>(state, 0)?;
         let n = usize::from(*state.get(16)?);
-        let formula = state.get(17..17 + n)?.iter().map(|&b| char::from(b)).collect();
-        Some(Settings { knobs: [v[1], v[2], v[3]], formula, tail: state[17 + n..].to_vec() })
+        let formula = state
+            .get(17..17 + n)?
+            .iter()
+            .map(|&b| char::from(b))
+            .collect();
+        Some(Settings {
+            knobs: [v[1], v[2], v[3]],
+            formula,
+            tail: state[17 + n..].to_vec(),
+        })
     }
 
     /// The state the original saves.
@@ -75,7 +87,13 @@ impl Settings {
     /// The comments' text.
     pub fn comments(&self) -> String {
         let n = usize::from(self.tail.first().copied().unwrap_or(0));
-        let units: Vec<u16> = self.tail.get(1..1 + 2 * n).unwrap_or(&[]).chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        let units: Vec<u16> = self
+            .tail
+            .get(1..1 + 2 * n)
+            .unwrap_or(&[])
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
         String::from_utf16_lossy(&units)
     }
 
@@ -87,7 +105,10 @@ impl Settings {
 
 /// `s` as the state stores a formula: Latin-1, at most 255 bytes (other characters become '?').
 pub fn latin1(s: &str) -> Vec<u8> {
-    s.chars().map(|c| u8::try_from(u32::from(c)).unwrap_or(b'?')).take(255).collect()
+    s.chars()
+        .map(|c| u8::try_from(u32::from(c)).unwrap_or(b'?'))
+        .take(255)
+        .collect()
 }
 
 /// The clock as the formulas see it: `Time`, milliseconds of a steady count (the original counts from the system's
@@ -95,8 +116,14 @@ pub fn latin1(s: &str) -> Vec<u8> {
 /// `Date`, the whole days since 1899-12-30 (UTC; the original's has no time of day in it).
 pub fn clock_now() -> (f64, f64) {
     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    let ms = START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64() * 1000.0;
-    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
+    let ms = START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_secs_f64()
+        * 1000.0;
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64());
     (ms, (secs / 86400.0).floor() + 25569.0)
 }
 
@@ -112,7 +139,12 @@ pub struct Core {
 impl Core {
     pub fn new(s: Settings) -> Core {
         let formula = Formula::compile(&s.formula);
-        let mut c = Core { s, formula, rng: Rng::default(), out: None };
+        let mut c = Core {
+            s,
+            formula,
+            rng: Rng::default(),
+            out: None,
+        };
         c.out = c.value(0.0, 120.0);
         c
     }
@@ -144,7 +176,16 @@ impl Core {
             Err(_) => return None,
         };
         let (time_ms, date) = clock_now();
-        let v = Vars { a: self.s.knob(0), b: self.s.knob(1), c: self.s.knob(2), song_time: beats, tempo, time_ms, date, ..Vars::default() };
+        let v = Vars {
+            a: self.s.knob(0),
+            b: self.s.knob(1),
+            c: self.s.knob(2),
+            song_time: beats,
+            tempo,
+            time_ms,
+            date,
+            ..Vars::default()
+        };
         Some(f.value(&v, &mut self.rng))
     }
 
@@ -168,7 +209,10 @@ pub struct FormulaController {
 
 impl FormulaController {
     pub fn from_state(state: &[u8]) -> Option<Self> {
-        Some(FormulaController { core: Core::new(Settings::from_state(state)?), next: (0.0, 120.0) })
+        Some(FormulaController {
+            core: Core::new(Settings::from_state(state)?),
+            next: (0.0, 120.0),
+        })
     }
 }
 
@@ -209,9 +253,15 @@ mod tests {
         st.extend(comment.encode_utf16().flat_map(u16::to_le_bytes));
         st.push(0);
         let s = Settings::from_state(&st).unwrap();
-        assert_eq!((s.knobs, s.formula.as_str(), s.comments()), ([46592, 65536, 32768], "", comment.to_string()));
+        assert_eq!(
+            (s.knobs, s.formula.as_str(), s.comments()),
+            ([46592, 65536, 32768], "", comment.to_string())
+        );
         assert_eq!(s.to_state(), st);
-        let with = Settings { formula: "a*b+c".into(), ..s };
+        let with = Settings {
+            formula: "a*b+c".into(),
+            ..s
+        };
         let b = with.to_state();
         assert_eq!(&b[16..22], b"\x05a*b+c");
         assert_eq!(Settings::from_state(&b), Some(with));
@@ -219,7 +269,10 @@ mod tests {
         // A new instance: what the original saves for a slot that had no state (115 bytes, no formula).
         let new = Settings::default();
         let want = "Basic addition\routput = a knob + b knob + c knob";
-        assert_eq!((new.to_state().len(), new.formula.as_str(), new.comments()), (115, "", want.to_string()));
+        assert_eq!(
+            (new.to_state().len(), new.formula.as_str(), new.comments()),
+            (115, "", want.to_string())
+        );
         assert_eq!(new.to_state()[114], 0);
     }
 
@@ -230,18 +283,48 @@ mod tests {
     /// The formula of the tick's start position, read by the links from the next tick on.
     #[test]
     fn works_on_the_ticks() {
-        let s = Settings { knobs: [16384, 0, 0], formula: "a+SongTime/48".into(), ..Settings::default() };
+        let s = Settings {
+            knobs: [16384, 0, 0],
+            formula: "a+SongTime/48".into(),
+            ..Settings::default()
+        };
         let mut fc = FormulaController::from_state(&s.to_state()).unwrap();
         assert_eq!(fc.control(0), Some(0.25));
-        let t = TransportInfo { playing: true, tempo: 120.0, frame: 0, beats: 0.0, bar_start: 0.0, bar: 0, numerator: 4, denominator: 4, looping: None };
+        let t = TransportInfo {
+            playing: true,
+            tempo: 120.0,
+            frame: 0,
+            beats: 0.0,
+            bar_start: 0.0,
+            bar: 0,
+            numerator: 4,
+            denominator: 4,
+            looping: None,
+        };
         fc.transport(&t, (95, 96));
         fc.process(&mut [0.0; 8]);
         assert_eq!(fc.control(0), Some(0.25 + 1.0 / 48.0));
         assert_eq!(fc.control(1), None);
         // No formula: 0. One that does not compile: no output, the targets keep their values.
-        let empty = Settings { knobs: [16384, 0, 0], ..Settings::default() };
-        assert_eq!(FormulaController::from_state(&empty.to_state()).unwrap().control(0), Some(0.0));
-        let bad = Settings { formula: "a*".into(), ..Settings::default() };
-        assert_eq!(FormulaController::from_state(&bad.to_state()).unwrap().control(0), None);
+        let empty = Settings {
+            knobs: [16384, 0, 0],
+            ..Settings::default()
+        };
+        assert_eq!(
+            FormulaController::from_state(&empty.to_state())
+                .unwrap()
+                .control(0),
+            Some(0.0)
+        );
+        let bad = Settings {
+            formula: "a*".into(),
+            ..Settings::default()
+        };
+        assert_eq!(
+            FormulaController::from_state(&bad.to_state())
+                .unwrap()
+                .control(0),
+            None
+        );
     }
 }

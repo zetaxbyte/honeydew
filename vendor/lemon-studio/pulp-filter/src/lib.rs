@@ -20,8 +20,8 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use nih_plug::prelude::*;
-use os_engine::effects::love_philter::state::State;
 use os_engine::effects::love_philter::LovePhilter;
+use os_engine::effects::love_philter::state::State;
 
 /// A Love Philter state (event 213's bytes) as a persisted field: a hex string.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -29,14 +29,22 @@ pub struct StateBytes(pub Vec<u8>);
 
 impl serde::Serialize for StateBytes {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        s.serialize_str(&self.0.iter().map(|x| format!("{x:02x}")).collect::<String>())
+        s.serialize_str(
+            &self
+                .0
+                .iter()
+                .map(|x| format!("{x:02x}"))
+                .collect::<String>(),
+        )
     }
 }
 
 impl<'de> serde::Deserialize<'de> for StateBytes {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let text = <String as serde::Deserialize>::deserialize(d)?;
-        from_hex(&text).map(StateBytes).ok_or_else(|| serde::de::Error::custom("not a hex string"))
+        from_hex(&text)
+            .map(StateBytes)
+            .ok_or_else(|| serde::de::Error::custom("not a hex string"))
     }
 }
 
@@ -45,7 +53,9 @@ fn from_hex(t: &str) -> Option<Vec<u8>> {
     if t.len() % 2 != 0 {
         return None;
     }
-    t.chunks(2).map(|c| u8::from_str_radix(std::str::from_utf8(c).ok()?, 16).ok()).collect()
+    t.chunks(2)
+        .map(|c| u8::from_str_radix(std::str::from_utf8(c).ok()?, 16).ok())
+        .collect()
 }
 
 /// The persisted field holding the state.
@@ -70,7 +80,10 @@ pub fn fl_from_plugin_state(blob: &[u8]) -> Option<Vec<u8>> {
 
 /// The state a stored blob stands for: Lemon Studio's starting state for none, or for one that does not read.
 pub fn state_of(bytes: &[u8]) -> State {
-    (!bytes.is_empty()).then(|| State::from_bytes(bytes)).flatten().unwrap_or_else(State::new_default)
+    (!bytes.is_empty())
+        .then(|| State::from_bytes(bytes))
+        .flatten()
+        .unwrap_or_else(State::new_default)
 }
 
 #[derive(Params)]
@@ -110,7 +123,9 @@ impl PulpParams {
     /// An edit from the editor: `st` becomes the state the host saves and the audio thread plays it from its next
     /// block. False, and nothing changes, when the state was replaced since version `version` was read.
     pub fn edited(&self, version: u64, st: State) -> bool {
-        let Ok(mut s) = self.state.write() else { return false };
+        let Ok(mut s) = self.state.write() else {
+            return false;
+        };
         if self.state_version.load(Ordering::Acquire) != version {
             return false;
         }
@@ -188,7 +203,9 @@ impl PulpFilter {
         }
         self.playing = playing;
         self.next_beats = match (beats, t.tempo) {
-            (Some(b), Some(bpm)) if playing => Some(b + frames as f64 / f64::from(self.rate) * bpm / 60.0),
+            (Some(b), Some(bpm)) if playing => {
+                Some(b + frames as f64 / f64::from(self.rate) * bpm / 60.0)
+            }
             _ => None,
         };
     }
@@ -201,8 +218,11 @@ impl Plugin for PulpFilter {
     const EMAIL: &'static str = "";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
 
-    const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] =
-        &[AudioIOLayout { main_input_channels: NonZeroU32::new(2), main_output_channels: NonZeroU32::new(2), ..AudioIOLayout::const_default() }];
+    const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] = &[AudioIOLayout {
+        main_input_channels: NonZeroU32::new(2),
+        main_output_channels: NonZeroU32::new(2),
+        ..AudioIOLayout::const_default()
+    }];
     const SAMPLE_ACCURATE_AUTOMATION: bool = false;
 
     type SysExMessage = ();
@@ -217,7 +237,12 @@ impl Plugin for PulpFilter {
         Some(Box::new(editor::PulpEditor::new(self.params.clone())))
     }
 
-    fn initialize(&mut self, _layout: &AudioIOLayout, config: &BufferConfig, _ctx: &mut impl InitContext<Self>) -> bool {
+    fn initialize(
+        &mut self,
+        _layout: &AudioIOLayout,
+        config: &BufferConfig,
+        _ctx: &mut impl InitContext<Self>,
+    ) -> bool {
         // The sample rate before the state (spec plugins/fruity-love-philter.md, "Applying a state").
         self.rate = config.sample_rate.round().max(1.0) as u32;
         self.dsp.set_rate(f64::from(self.rate));
@@ -232,7 +257,12 @@ impl Plugin for PulpFilter {
         self.dsp.flush();
     }
 
-    fn process(&mut self, buffer: &mut Buffer, _aux: &mut AuxiliaryBuffers, ctx: &mut impl ProcessContext<Self>) -> ProcessStatus {
+    fn process(
+        &mut self,
+        buffer: &mut Buffer,
+        _aux: &mut AuxiliaryBuffers,
+        ctx: &mut impl ProcessContext<Self>,
+    ) -> ProcessStatus {
         self.pick_up_state();
         self.pick_up_edits();
         let frames = buffer.samples();
@@ -253,15 +283,21 @@ impl Plugin for PulpFilter {
 
 impl ClapPlugin for PulpFilter {
     const CLAP_ID: &'static str = "org.openstudio.pulp-filter";
-    const CLAP_DESCRIPTION: Option<&'static str> = Some("Lemon Studio's pattern-controlled multi-filter");
+    const CLAP_DESCRIPTION: Option<&'static str> =
+        Some("Lemon Studio's pattern-controlled multi-filter");
     const CLAP_MANUAL_URL: Option<&'static str> = None;
     const CLAP_SUPPORT_URL: Option<&'static str> = None;
-    const CLAP_FEATURES: &'static [ClapFeature] = &[ClapFeature::AudioEffect, ClapFeature::Filter, ClapFeature::Stereo];
+    const CLAP_FEATURES: &'static [ClapFeature] = &[
+        ClapFeature::AudioEffect,
+        ClapFeature::Filter,
+        ClapFeature::Stereo,
+    ];
 }
 
 impl Vst3Plugin for PulpFilter {
     const VST3_CLASS_ID: [u8; 16] = *b"LemonStudioPulpF";
-    const VST3_SUBCATEGORIES: &'static [Vst3SubCategory] = &[Vst3SubCategory::Fx, Vst3SubCategory::Filter];
+    const VST3_SUBCATEGORIES: &'static [Vst3SubCategory] =
+        &[Vst3SubCategory::Fx, Vst3SubCategory::Filter];
 }
 
 // Built as a plugin module: the C entry points hosts look for. Linked into Lemon Studio (`linked` feature): only the
@@ -300,7 +336,10 @@ mod tests {
         assert_eq!(p.dsp.state(), &st);
         assert_eq!(state_of(&p.params.state.read().unwrap().0), st);
         p.params.set_state(State::new_default().to_bytes());
-        assert!(!p.params.edited(v, st), "an edit of a replaced state is refused");
+        assert!(
+            !p.params.edited(v, st),
+            "an edit of a replaced state is refused"
+        );
         p.pick_up_state();
         assert_eq!(p.dsp.state(), &State::new_default());
     }
@@ -309,7 +348,8 @@ mod tests {
     /// plugin's saved state with a Love Philter state that reads.
     #[test]
     fn factory_presets_hold_readable_states() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/os-session/factory-presets/Pulp Filter");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../crates/os-session/factory-presets/Pulp Filter");
         let (mut n, mut walk) = (0, vec![root]);
         while let Some(d) = walk.pop() {
             for e in std::fs::read_dir(&d).unwrap() {
@@ -323,8 +363,13 @@ mod tests {
                 let mut part = b.splitn(3, |&c| c == b'\n');
                 assert_eq!(part.next(), Some(&b"OSPRESET 1"[..]), "{p:?}");
                 let head = std::str::from_utf8(part.next().unwrap()).unwrap();
-                assert!(head.starts_with("plugin=Pulp Filter\tid=clap:org.openstudio.pulp-filter\t") && !head.contains("body="), "{p:?}");
-                let fl = fl_from_plugin_state(part.next().unwrap()).unwrap_or_else(|| panic!("{p:?}"));
+                assert!(
+                    head.starts_with("plugin=Pulp Filter\tid=clap:org.openstudio.pulp-filter\t")
+                        && !head.contains("body="),
+                    "{p:?}"
+                );
+                let fl =
+                    fl_from_plugin_state(part.next().unwrap()).unwrap_or_else(|| panic!("{p:?}"));
                 assert!(State::from_bytes(&fl).is_some(), "{p:?}");
                 n += 1;
             }

@@ -9,10 +9,10 @@
 //!
 // spec: plugins/lemon-slicer.md §5, ui/lemon-design.md §11.1
 
-use os_theme::design::lemon as brand;
 use os_theme::Palette;
+use os_theme::design::lemon as brand;
 use os_ui::kit::lemon::{self, plug};
-use os_ui::kit::{inst, State as Kst};
+use os_ui::kit::{State as Kst, inst};
 use os_ui::{Canvas, Color, Font, Rect};
 
 use crate::params::{ATTACK_ID, DECAY_ID, DECLICK_ID, PITCH_ID, TO_END_ID};
@@ -56,7 +56,12 @@ const BAND: f32 = 18.0;
 const CTRL_Y: f32 = 244.0;
 const CAPTION_Y: f32 = 270.0;
 /// The slice's name field.
-pub const NAME: Rect = edges(GAP + 8.0, 216.0 - 8.0, ROW.0 + BAND + 6.0, ROW.0 + BAND + 24.0);
+pub const NAME: Rect = edges(
+    GAP + 8.0,
+    216.0 - 8.0,
+    ROW.0 + BAND + 6.0,
+    ROW.0 + BAND + 24.0,
+);
 pub const KEY_BOX: Rect = edges(48.0, 108.0, CTRL_Y - 10.0, CTRL_Y + 10.0);
 const REV_X: f32 = 164.0;
 const KNOB_X: [f32; 3] = [270.0, 327.0, 384.0];
@@ -141,14 +146,22 @@ impl Ui<'_> {
     }
     fn state(&self, r: Rect, t: &Target) -> Kst {
         let pressed = self.st.pressed.as_ref() == Some(t);
-        let hover = !pressed && self.st.pressed.is_none() && self.st.mouse.is_some_and(|(x, y)| r.contains(x, y));
-        Kst { hover, pressed, ..Kst::NORMAL }
+        let hover = !pressed
+            && self.st.pressed.is_none()
+            && self.st.mouse.is_some_and(|(x, y)| r.contains(x, y));
+        Kst {
+            hover,
+            pressed,
+            ..Kst::NORMAL
+        }
     }
 }
 
 /// The name of key `k` (60 = C5).
 pub fn key_name(k: i32) -> String {
-    const NAMES: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+    const NAMES: [&str; 12] = [
+        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+    ];
     format!("{}{}", NAMES[k.rem_euclid(12) as usize], k.div_euclid(12))
 }
 
@@ -172,7 +185,11 @@ fn elide(c: &mut Canvas, f: Font, s: &str, max_w: f32) -> String {
     let (mut lo, mut hi) = (0, chars.len());
     while lo < hi {
         let mid = (lo + hi).div_ceil(2);
-        if c.text_width(f, &cut(mid)) <= max_w { lo = mid } else { hi = mid - 1 }
+        if c.text_width(f, &cut(mid)) <= max_w {
+            lo = mid
+        } else {
+            hi = mid - 1
+        }
     }
     cut(lo)
 }
@@ -183,7 +200,9 @@ fn elide_path(c: &mut Canvas, f: Font, p: &str, max_w: f32) -> String {
     if c.text_width(f, p) <= max_w {
         return p.to_string();
     }
-    let Some(sep) = p.rfind(['/', '\\']) else { return elide(c, f, p, max_w) };
+    let Some(sep) = p.rfind(['/', '\\']) else {
+        return elide(c, f, p, max_w);
+    };
     let (dir, name) = (&p[..sep], &p[sep..]);
     let dir: Vec<char> = dir.chars().collect();
     let cut = |n: usize| format!("{}…{name}", dir[..n].iter().collect::<String>());
@@ -193,7 +212,11 @@ fn elide_path(c: &mut Canvas, f: Font, p: &str, max_w: f32) -> String {
     let (mut lo, mut hi) = (0, dir.len());
     while lo < hi {
         let mid = (lo + hi).div_ceil(2);
-        if c.text_width(f, &cut(mid)) <= max_w { lo = mid } else { hi = mid - 1 }
+        if c.text_width(f, &cut(mid)) <= max_w {
+            lo = mid
+        } else {
+            hi = mid - 1
+        }
     }
     cut(lo)
 }
@@ -222,19 +245,42 @@ pub(crate) fn unread(c: &mut Canvas, path: &str) -> String {
 }
 
 /// Paints the editor. `hint` (not hosted: the host shows it otherwise) goes in the well's top-left corner.
-pub fn paint(c: &mut Canvas, t: &Palette, m: &dyn Model, st: &ViewState, look: &Look, hint: &str) -> Vec<Hit> {
-    let mut ui = Ui { c, t, m, st, hits: Vec::new() };
+pub fn paint(
+    c: &mut Canvas,
+    t: &Palette,
+    m: &dyn Model,
+    st: &ViewState,
+    look: &Look,
+    hint: &str,
+) -> Vec<Hit> {
+    let mut ui = Ui {
+        c,
+        t,
+        m,
+        st,
+        hits: Vec::new(),
+    };
     ui.c.begin_frame(None);
     ui.c.clear(plug::BG);
     header(&mut ui, look);
     well(&mut ui, look, hint);
     slice_card(&mut ui, look);
     titled(&mut ui, PLAY_CARD, "PLAY");
-    for (i, (id, cap)) in [(PITCH_ID, "PITCH"), (ATTACK_ID, "ATTACK"), (DECAY_ID, "DECAY")].into_iter().enumerate() {
+    for (i, (id, cap)) in [
+        (PITCH_ID, "PITCH"),
+        (ATTACK_ID, "ATTACK"),
+        (DECAY_ID, "DECAY"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
         knob(&mut ui, id, KNOB_X[i], cap, id == PITCH_ID);
     }
     titled(&mut ui, SWITCH_CARD, "OPTIONS");
-    for (i, (id, cap)) in [(DECLICK_ID, "DECLICK"), (TO_END_ID, "PLAY TO END")].into_iter().enumerate() {
+    for (i, (id, cap)) in [(DECLICK_ID, "DECLICK"), (TO_END_ID, "PLAY TO END")]
+        .into_iter()
+        .enumerate()
+    {
         let target = Target::Switch(id.into());
         let on = ui.m.norm(id) > 0.5;
         switch(&mut ui, target, SWITCH_X[i], on, cap, false);
@@ -245,8 +291,16 @@ pub fn paint(c: &mut Canvas, t: &Palette, m: &dyn Model, st: &ViewState, look: &
 /// A card with its title centred in a band and a line under the band.
 fn titled(ui: &mut Ui, r: Rect, title: &str) {
     lemon::plug_panel(ui.c, r);
-    ui.c.fill_rect(Rect::new(r.x + 1.0, r.y + BAND, r.w - 2.0, 1.0), plug::PANEL_LINE);
-    ui.c.text_center(SMALL.bold(), Rect::new(r.x, r.y, r.w, BAND), plug::DIM, title);
+    ui.c.fill_rect(
+        Rect::new(r.x + 1.0, r.y + BAND, r.w - 2.0, 1.0),
+        plug::PANEL_LINE,
+    );
+    ui.c.text_center(
+        SMALL.bold(),
+        Rect::new(r.x, r.y, r.w, BAND),
+        plug::DIM,
+        title,
+    );
 }
 
 fn header(ui: &mut Ui, look: &Look) {
@@ -257,12 +311,34 @@ fn header(ui: &mut Ui, look: &Look) {
     let x = LOGO.x + 4.0;
     let lh = ui.c.line_height(f);
     lemon::lemon_mark(ui.c, x + wl / 2.0, HEAD_Y, s, brand::MAIN);
-    lemon::spaced(ui.c, f, x + wl + gap, (HEAD_Y - lh / 2.0).round(), plug::WORDMARK, "SLICER", 3.0);
+    lemon::spaced(
+        ui.c,
+        f,
+        x + wl + gap,
+        (HEAD_Y - lh / 2.0).round(),
+        plug::WORDMARK,
+        "SLICER",
+        3.0,
+    );
     ui.hit(LOGO, Target::Logo);
     let st = look.state;
     let has = look.frames > 0;
-    value_box(ui, BPM_BOX, Target::Bpm, "BPM", &format!("{:.3}", st.bpm()), has);
-    value_box(ui, BEATS_BOX, Target::Beats, "BEATS", &format!("{:.2}", st.beats()), has);
+    value_box(
+        ui,
+        BPM_BOX,
+        Target::Bpm,
+        "BPM",
+        &format!("{:.3}", st.bpm()),
+        has,
+    );
+    value_box(
+        ui,
+        BEATS_BOX,
+        Target::Beats,
+        "BEATS",
+        &format!("{:.2}", st.beats()),
+        has,
+    );
     button(ui, LOAD, Target::Load, "LOAD", false);
     button(ui, SLICE, Target::Slicing, "SLICING", !has);
     button(ui, DUMP, Target::Dump, "DUMP", !look.can_dump);
@@ -272,11 +348,28 @@ fn header(ui: &mut Ui, look: &Look) {
 fn value_box(ui: &mut Ui, r: Rect, t: Target, caption: &str, text: &str, enabled: bool) {
     let w = ui.c.text_width(SMALL.bold(), caption);
     let lh = ui.c.line_height(SMALL.bold());
-    ui.c.text(SMALL.bold(), (r.x - 6.0 - w).round(), (r.cy() - lh / 2.0).round(), plug::DIM, caption);
+    ui.c.text(
+        SMALL.bold(),
+        (r.x - 6.0 - w).round(),
+        (r.cy() - lh / 2.0).round(),
+        plug::DIM,
+        caption,
+    );
     let mut st = ui.state(r, &t);
     st.disabled = !enabled;
     lemon::field(ui.c, r, st);
-    ui.c.text_center(SMALL.bold(), r, if !enabled { plug::OFF } else if st.hover { brand::TEXT } else { brand::MAIN }, text);
+    ui.c.text_center(
+        SMALL.bold(),
+        r,
+        if !enabled {
+            plug::OFF
+        } else if st.hover {
+            brand::TEXT
+        } else {
+            brand::MAIN
+        },
+        text,
+    );
     ui.hit(r, t);
 }
 
@@ -286,7 +379,11 @@ fn button(ui: &mut Ui, r: Rect, t: Target, label: &str, disabled: bool) {
     st.disabled = disabled;
     let ink = lemon::plug_button(ui.c, r, 6.0, st);
     let menu = t != Target::Load;
-    let tr = if menu { Rect::new(r.x, r.y, r.w - 8.0, r.h) } else { r };
+    let tr = if menu {
+        Rect::new(r.x, r.y, r.w - 8.0, r.h)
+    } else {
+        r
+    };
     ui.c.text_center(PILL, tr, ink, label);
     if menu {
         let (x, y) = (r.right() - 10.0, r.cy());
@@ -300,45 +397,83 @@ fn well(ui: &mut Ui, look: &Look, hint: &str) {
     lemon::plug_well(ui.c, WELL, 8.0);
     let st = look.state;
     if look.frames == 0 || look.peaks.is_empty() {
-        let msg = if st.path.is_empty() { "No loop: LOAD opens one".to_string() } else { unread(ui.c, &st.path()) };
+        let msg = if st.path.is_empty() {
+            "No loop: LOAD opens one".to_string()
+        } else {
+            unread(ui.c, &st.path())
+        };
         ui.c.text_center(LABEL, WAVE, plug::FAINT, &msg);
     } else {
         let n = st.slices.len();
         let chosen = ui.st.chosen.min(n.saturating_sub(1));
         if let Some(s) = st.slices.get(chosen) {
             let x0 = x_of(s.start, look.frames);
-            let x1 = st.slices.get(chosen + 1).map_or(WAVE.right(), |s| x_of(s.start, look.frames));
-            ui.c.fill_rect(edges(x0, x1.max(x0 + 1.0), WAVE.y, WAVE.bottom()), brand::MAIN.with_alpha(36));
+            let x1 = st
+                .slices
+                .get(chosen + 1)
+                .map_or(WAVE.right(), |s| x_of(s.start, look.frames));
+            ui.c.fill_rect(
+                edges(x0, x1.max(x0 + 1.0), WAVE.y, WAVE.bottom()),
+                brand::MAIN.with_alpha(36),
+            );
         }
         let mid = WAVE.cy();
         let half = WAVE.h / 2.0 - 2.0;
         // Adjacent columns: cells, so they tile at any scale (spec: ui/ui-scaling.md §4).
         for (i, &(lo, hi)) in look.peaks.iter().enumerate() {
             let x = WAVE.x + i as f32;
-            let (y0, y1) = ((mid - hi.clamp(-1.0, 1.0) * half).floor(), (mid - lo.clamp(-1.0, 1.0) * half).ceil());
-            ui.c.fill_cell(Rect::new(x, y0, 1.0, (y1 - y0).max(1.0)), plug::DIM.with_alpha(200));
+            let (y0, y1) = (
+                (mid - hi.clamp(-1.0, 1.0) * half).floor(),
+                (mid - lo.clamp(-1.0, 1.0) * half).ceil(),
+            );
+            ui.c.fill_cell(
+                Rect::new(x, y0, 1.0, (y1 - y0).max(1.0)),
+                plug::DIM.with_alpha(200),
+            );
         }
         let mut last_label = f32::NEG_INFINITY;
         for (i, s) in st.slices.iter().enumerate() {
             let x = x_of(s.start, look.frames).min(WAVE.right() - 1.0);
-            let col = if i == chosen { brand::MAIN } else { plug::FAINT };
+            let col = if i == chosen {
+                brand::MAIN
+            } else {
+                plug::FAINT
+            };
             ui.c.fill_rect(Rect::new(x, WAVE.y, 1.0, WAVE.h), col);
             let label = (i + 1).to_string();
             let w = ui.c.text_width(SMALL, &label);
             if x + 3.0 > last_label + 4.0 && x + 3.0 + w < WAVE.right() {
-                ui.c.text(SMALL, x + 3.0, WAVE.y + 1.0, if i == chosen { brand::MAIN } else { plug::FAINT }, &label);
+                ui.c.text(
+                    SMALL,
+                    x + 3.0,
+                    WAVE.y + 1.0,
+                    if i == chosen {
+                        brand::MAIN
+                    } else {
+                        plug::FAINT
+                    },
+                    &label,
+                );
                 last_label = x + 3.0 + w;
             }
         }
     }
     if !hint.is_empty() {
         let (left, right) = hint.split_once('\t').unwrap_or((hint, ""));
-        let s = if right.is_empty() { left.to_string() } else { format!("{left}  ({right})") };
+        let s = if right.is_empty() {
+            left.to_string()
+        } else {
+            format!("{left}  ({right})")
+        };
         let s = fit_hint(ui.c, SMALL, &s, WAVE.w - 12.0);
         let tw = ui.c.text_width(SMALL, &s).min(WAVE.w - 12.0);
         let lh = ui.c.line_height(SMALL);
         let y = WAVE.bottom() - lh - 5.0;
-        ui.c.fill_rrect(Rect::new(WAVE.x + 1.0, y - 2.0, tw + 10.0, lh + 4.0), 4.0, Color::rgb(0x1a1a1a).with_alpha(170));
+        ui.c.fill_rrect(
+            Rect::new(WAVE.x + 1.0, y - 2.0, tw + 10.0, lh + 4.0),
+            4.0,
+            Color::rgb(0x1a1a1a).with_alpha(170),
+        );
         ui.c.text_clip(SMALL, WAVE.x + 6.0, y, WAVE.w - 12.0, brand::TEXT, &s);
     }
     ui.hit(WAVE, Target::Well);
@@ -349,33 +484,90 @@ fn slice_card(ui: &mut Ui, look: &Look) {
     let st = look.state;
     let n = st.slices.len();
     let chosen = ui.st.chosen.min(n.saturating_sub(1));
-    let title = if n == 0 { "SLICE".to_string() } else { format!("SLICE {} OF {n}", chosen + 1) };
+    let title = if n == 0 {
+        "SLICE".to_string()
+    } else {
+        format!("SLICE {} OF {n}", chosen + 1)
+    };
     titled(ui, SLICE_CARD, &title);
     let slice = st.slices.get(chosen);
-    lemon::field(ui.c, NAME, Kst { disabled: slice.is_none(), ..Kst::NORMAL });
-    let name = slice.map(|s| s.name()).filter(|s| !s.is_empty()).unwrap_or_else(|| if slice.is_some() { "(no name)".into() } else { String::new() });
+    lemon::field(
+        ui.c,
+        NAME,
+        Kst {
+            disabled: slice.is_none(),
+            ..Kst::NORMAL
+        },
+    );
+    let name = slice
+        .map(|s| s.name())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            if slice.is_some() {
+                "(no name)".into()
+            } else {
+                String::new()
+            }
+        });
     // A long name ends in "…" inside the field.
     let name = elide(ui.c, LABEL, &name, NAME.w - 12.0);
-    ui.c.text_center(LABEL, NAME,if slice.is_some_and(|s| !s.name.is_empty()) { brand::TEXT } else { plug::FAINT }, &name);
+    ui.c.text_center(
+        LABEL,
+        NAME,
+        if slice.is_some_and(|s| !s.name.is_empty()) {
+            brand::TEXT
+        } else {
+            plug::FAINT
+        },
+        &name,
+    );
     // The key box: the key it plays on, lemon when set apart from its own.
     let mut kst = ui.state(KEY_BOX, &Target::Key);
     kst.disabled = slice.is_none();
     lemon::field(ui.c, KEY_BOX, kst);
     if let Some(s) = slice {
-        let col = if s.root >= 0 { brand::MAIN } else if kst.hover { brand::TEXT } else { plug::DIM };
+        let col = if s.root >= 0 {
+            brand::MAIN
+        } else if kst.hover {
+            brand::TEXT
+        } else {
+            plug::DIM
+        };
         ui.c.text_center(SMALL.bold(), KEY_BOX, col, &key_name(st.key_of(chosen)));
     }
     inst::caption(ui.c, ui.t, KEY_BOX.cx(), CAPTION_Y, "KEY", slice.is_none());
     ui.hit(KEY_BOX, Target::Key);
-    switch(ui, Target::Rev, REV_X, slice.is_some_and(|s| s.reversed()), "REVERSE", slice.is_none());
+    switch(
+        ui,
+        Target::Rev,
+        REV_X,
+        slice.is_some_and(|s| s.reversed()),
+        "REVERSE",
+        slice.is_none(),
+    );
 }
 
 /// A knob (hit area 40 px across), caption under it.
 fn knob(ui: &mut Ui, id: &str, cx: f32, caption: &str, bipolar: bool) {
     let target = Target::Knob(id.into());
-    let hr = Rect::new(cx - KNOB_R - 3.0, CTRL_Y - KNOB_R - 3.0, 2.0 * KNOB_R + 6.0, 2.0 * KNOB_R + 6.0);
+    let hr = Rect::new(
+        cx - KNOB_R - 3.0,
+        CTRL_Y - KNOB_R - 3.0,
+        2.0 * KNOB_R + 6.0,
+        2.0 * KNOB_R + 6.0,
+    );
     let st = ui.state(hr, &target);
-    lemon::dial(ui.c, cx, CTRL_Y, KNOB_R, 2.8, ui.m.norm(id), bipolar, brand::MAIN, st);
+    lemon::dial(
+        ui.c,
+        cx,
+        CTRL_Y,
+        KNOB_R,
+        2.8,
+        ui.m.norm(id),
+        bipolar,
+        brand::MAIN,
+        st,
+    );
     inst::caption(ui.c, ui.t, cx, CAPTION_Y, caption, false);
     ui.hit(hr, target);
 }
@@ -400,16 +592,36 @@ mod tests {
     /// Every card and button starts on the 6 px grid, inside the editor, 6 px from its neighbours.
     #[test]
     fn the_layout_keeps_its_grid() {
-        for r in [LOGO, WELL, SLICE_CARD, PLAY_CARD, SWITCH_CARD, LOAD, SLICE, DUMP] {
-            assert!(r.x >= GAP && r.right() <= RIGHT && r.y >= GAP && r.bottom() <= BOTTOM, "{r:?}");
+        for r in [
+            LOGO,
+            WELL,
+            SLICE_CARD,
+            PLAY_CARD,
+            SWITCH_CARD,
+            LOAD,
+            SLICE,
+            DUMP,
+        ] {
+            assert!(
+                r.x >= GAP && r.right() <= RIGHT && r.y >= GAP && r.bottom() <= BOTTOM,
+                "{r:?}"
+            );
             assert_eq!(r.x % 6.0, 0.0, "{r:?}");
         }
-        for (a, b) in [(SLICE_CARD, PLAY_CARD), (PLAY_CARD, SWITCH_CARD), (LOAD, SLICE), (SLICE, DUMP)] {
+        for (a, b) in [
+            (SLICE_CARD, PLAY_CARD),
+            (PLAY_CARD, SWITCH_CARD),
+            (LOAD, SLICE),
+            (SLICE, DUMP),
+        ] {
             assert_eq!(b.x - a.right(), GAP, "{a:?} {b:?}");
         }
         assert_eq!(SLICE_CARD.y - WELL.bottom(), GAP);
         assert_eq!(WELL.y - HEAD.1, GAP);
-        assert_eq!((key_name(60), key_name(36), key_name(61)), ("C5".into(), "C3".into(), "C#5".into()));
+        assert_eq!(
+            (key_name(60), key_name(36), key_name(61)),
+            ("C5".into(), "C3".into(), "C#5".into())
+        );
     }
 
     struct Flat;
@@ -424,10 +636,25 @@ mod tests {
 
     /// The editor at `scale` showing `st` (a loop `frames` long, drawn from `peaks`): its width and device pixels.
     fn pixels(st: &State, frames: usize, peaks: &[(f32, f32)], scale: f32) -> (usize, Vec<u32>) {
-        let (w, h) = ((W as f32 * scale).round() as u32, (H as f32 * scale).round() as u32);
+        let (w, h) = (
+            (W as f32 * scale).round() as u32,
+            (H as f32 * scale).round() as u32,
+        );
         let mut c = Canvas::new(w, h, scale).unwrap();
-        let look = Look { state: st, frames, peaks, can_dump: false };
-        paint(&mut c, &os_plugkit::palette(), &Flat, &ViewState::default(), &look, "");
+        let look = Look {
+            state: st,
+            frames,
+            peaks,
+            can_dump: false,
+        };
+        paint(
+            &mut c,
+            &os_plugkit::palette(),
+            &Flat,
+            &ViewState::default(),
+            &look,
+            "",
+        );
         let mut px = vec![0; (w * h) as usize];
         c.copy_to_xrgb(&mut px);
         (w as usize, px)
@@ -436,7 +663,10 @@ mod tests {
     /// Two paints differ only inside `r` (logical px, give or take one).
     fn same_outside(a: &(usize, Vec<u32>), b: &(usize, Vec<u32>), r: Rect, k: f32) -> bool {
         let r = r.outset(1.0);
-        a.1.iter().zip(&b.1).enumerate().all(|(i, (p, q))| p == q || r.contains((i % a.0) as f32 / k, (i / a.0) as f32 / k))
+        a.1.iter()
+            .zip(&b.1)
+            .enumerate()
+            .all(|(i, (p, q))| p == q || r.contains((i % a.0) as f32 / k, (i / a.0) as f32 / k))
     }
 
     const LONG_PATH: &str = "C:/Users/Someone/Documents/Image-Line/Data/Patches/Packs/Loops/A folder with a long name/Breakbeat loop at 174 BPM (master).wav";
@@ -446,11 +676,20 @@ mod tests {
     fn a_missing_files_message_stays_in_the_well() {
         let mut st = State::default();
         st.set_path(LONG_PATH);
-        assert!(same_outside(&pixels(&st, 0, &[], 1.0), &pixels(&State::default(), 0, &[], 1.0), WELL, 1.0));
+        assert!(same_outside(
+            &pixels(&st, 0, &[], 1.0),
+            &pixels(&State::default(), 0, &[], 1.0),
+            WELL,
+            1.0
+        ));
         let mut c = Canvas::new(W, H, 1.0).unwrap();
         let msg = unread(&mut c, LONG_PATH);
         assert!(c.text_width(LABEL, &msg) <= WAVE.w - 24.0, "{msg}");
-        assert!(msg.starts_with("C:/Users/") && msg.ends_with("…/Breakbeat loop at 174 BPM (master).wav could not be read"), "{msg}");
+        assert!(
+            msg.starts_with("C:/Users/")
+                && msg.ends_with("…/Breakbeat loop at 174 BPM (master).wav could not be read"),
+            "{msg}"
+        );
     }
 
     /// A long slice name ends in "…" inside its field.
@@ -458,14 +697,28 @@ mod tests {
     fn a_long_slice_name_stays_in_its_field() {
         let named = |name: &str| {
             let mut st = State::default();
-            st.slices = vec![crate::state::Slice { name: name.as_bytes().to_vec(), ..crate::state::Slice::at(0) }, crate::state::Slice::at(100)];
+            st.slices = vec![
+                crate::state::Slice {
+                    name: name.as_bytes().to_vec(),
+                    ..crate::state::Slice::at(0)
+                },
+                crate::state::Slice::at(100),
+            ];
             pixels(&st, 0, &[], 1.0)
         };
-        let long = format!("Slice 1 {}", "with a name far longer than the field can hold ".repeat(2));
+        let long = format!(
+            "Slice 1 {}",
+            "with a name far longer than the field can hold ".repeat(2)
+        );
         assert!(same_outside(&named(&long), &named("x"), NAME, 1.0));
         let mut c = Canvas::new(W, H, 1.0).unwrap();
         let shown = elide(&mut c, LABEL, &long, NAME.w - 12.0);
-        assert!(shown.starts_with("Slice 1 with") && shown.ends_with('…') && c.text_width(LABEL, &shown) <= NAME.w - 12.0, "{shown}");
+        assert!(
+            shown.starts_with("Slice 1 with")
+                && shown.ends_with('…')
+                && c.text_width(LABEL, &shown) <= NAME.w - 12.0,
+            "{shown}"
+        );
     }
 
     /// A bad file's hint fits the well: the path loses folders, the file's name and the reason stay.
@@ -475,9 +728,16 @@ mod tests {
         let why = ": unsupported feature: core (probe): no suitable format reader found";
         let s = fit_hint(&mut c, SMALL, &format!("{LONG_PATH}{why}"), WAVE.w - 12.0);
         assert!(c.text_width(SMALL, &s) <= WAVE.w - 12.0, "{s}");
-        assert!(s.starts_with("C:/Users/") && s.ends_with(&format!("…/Breakbeat loop at 174 BPM (master).wav{why}")), "{s}");
+        assert!(
+            s.starts_with("C:/Users/")
+                && s.ends_with(&format!("…/Breakbeat loop at 174 BPM (master).wav{why}")),
+            "{s}"
+        );
         // Other hints are whole when they fit.
-        assert_eq!(fit_hint(&mut c, SMALL, "Slice 2  (C#5)", WAVE.w - 12.0), "Slice 2  (C#5)");
+        assert_eq!(
+            fit_hint(&mut c, SMALL, "Slice 2  (C#5)", WAVE.w - 12.0),
+            "Slice 2  (C#5)"
+        );
     }
 
     /// At 150 % the waveform's columns tile: a full-scale loop paints its middle row in one colour, no stripes.
@@ -487,7 +747,12 @@ mod tests {
         let peaks = vec![(-1.0, 1.0); WAVE.w as usize];
         let (w, px) = pixels(&State::default(), 1000, &peaks, k);
         let y = (WAVE.cy() * k) as usize;
-        let row = &px[y * w + (WAVE.x * k).ceil() as usize..y * w + (WAVE.right() * k).floor() as usize];
-        assert!(row.iter().all(|&p| p == row[0]), "{:x?}", row.iter().position(|&p| p != row[0]));
+        let row =
+            &px[y * w + (WAVE.x * k).ceil() as usize..y * w + (WAVE.right() * k).floor() as usize];
+        assert!(
+            row.iter().all(|&p| p == row[0]),
+            "{:x?}",
+            row.iter().position(|&p| p != row[0])
+        );
     }
 }

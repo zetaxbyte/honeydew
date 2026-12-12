@@ -15,19 +15,19 @@
 #![allow(semicolon_in_expressions_from_non_local_macros)]
 
 use std::num::NonZeroU32;
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
-use lemon_small_fx::params::FxParams;
-use lemon_small_fx::peak_controller::{self as pc, SPEC};
 #[cfg(feature = "editor")]
 use lemon_small_fx::editor;
-use lemon_small_fx::{Shared, MAX};
+use lemon_small_fx::params::FxParams;
+use lemon_small_fx::peak_controller::{self as pc, SPEC};
+use lemon_small_fx::{MAX, Shared};
 use nih_plug::prelude::*;
 use os_engine::effects::peak_ctrl::{Core, OUTPUTS};
 
 /// The ticks and the MIDI outputs, shared with Lemon Formula Controller.
-pub use lemon_small_fx::ticks::{code, Ticks, FINE_CC, PPQ, TICKS_PER_BEAT};
+pub use lemon_small_fx::ticks::{FINE_CC, PPQ, TICKS_PER_BEAT, Ticks, code};
 
 pub struct LemonPeakController {
     params: Arc<FxParams>,
@@ -89,8 +89,11 @@ impl Plugin for LemonPeakController {
     const EMAIL: &'static str = "";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
 
-    const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] =
-        &[AudioIOLayout { main_input_channels: NonZeroU32::new(2), main_output_channels: NonZeroU32::new(2), ..AudioIOLayout::const_default() }];
+    const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] = &[AudioIOLayout {
+        main_input_channels: NonZeroU32::new(2),
+        main_output_channels: NonZeroU32::new(2),
+        ..AudioIOLayout::const_default()
+    }];
     const MIDI_OUTPUT: MidiConfig = MidiConfig::MidiCCs;
     const SAMPLE_ACCURATE_AUTOMATION: bool = false;
 
@@ -103,11 +106,22 @@ impl Plugin for LemonPeakController {
 
     #[cfg(feature = "editor")]
     fn editor(&mut self, _async_executor: AsyncExecutor<Self>) -> Option<Box<dyn Editor>> {
-        Some(Box::new(editor::FxEditor::new(SPEC, self.params.clone(), self.shared.clone())))
+        Some(Box::new(editor::FxEditor::new(
+            SPEC,
+            self.params.clone(),
+            self.shared.clone(),
+        )))
     }
 
-    fn initialize(&mut self, _layout: &AudioIOLayout, config: &BufferConfig, _ctx: &mut impl InitContext<Self>) -> bool {
-        self.shared.rate.store(config.sample_rate.round() as u32, Ordering::Relaxed);
+    fn initialize(
+        &mut self,
+        _layout: &AudioIOLayout,
+        config: &BufferConfig,
+        _ctx: &mut impl InitContext<Self>,
+    ) -> bool {
+        self.shared
+            .rate
+            .store(config.sample_rate.round() as u32, Ordering::Relaxed);
         self.raw_seen = u64::MAX;
         let s = self.settings();
         self.core = Core::new(pc::settings(&s));
@@ -122,7 +136,12 @@ impl Plugin for LemonPeakController {
         self.sent = [None; OUTPUTS];
     }
 
-    fn process(&mut self, buffer: &mut Buffer, _aux: &mut AuxiliaryBuffers, ctx: &mut impl ProcessContext<Self>) -> ProcessStatus {
+    fn process(
+        &mut self,
+        buffer: &mut Buffer,
+        _aux: &mut AuxiliaryBuffers,
+        ctx: &mut impl ProcessContext<Self>,
+    ) -> ProcessStatus {
         let s = self.settings();
         let settings = pc::settings(&s);
         self.core.set(settings);
@@ -131,7 +150,11 @@ impl Plugin for LemonPeakController {
         let playing = t.playing;
         self.tempo = t.tempo.filter(|t| *t > 0.0).unwrap_or(self.tempo);
         self.ticks.set(rate, self.tempo);
-        let at = if playing { t.pos_beats().map(|b| b * TICKS_PER_BEAT) } else { None };
+        let at = if playing {
+            t.pos_beats().map(|b| b * TICKS_PER_BEAT)
+        } else {
+            None
+        };
         // Playback starting: the LFO from its phase, the follower empty, as at the start of a song.
         let starting = playing && !self.playing;
         if starting {
@@ -147,7 +170,11 @@ impl Plugin for LemonPeakController {
             self.send(ctx, 0);
         }
         let out = buffer.as_slice();
-        let level = |i: usize| out.iter().map(|ch| ch.get(i).map_or(0.0, |s| f64::from(s.abs()))).fold(0.0, f64::max);
+        let level = |i: usize| {
+            out.iter()
+                .map(|ch| ch.get(i).map_or(0.0, |s| f64::from(s.abs())))
+                .fold(0.0, f64::max)
+        };
         let mut from = 0;
         while let Some(e) = self.ticks.next_end(n) {
             let peak = (from..=e).map(level).fold(self.peak, f64::max);
@@ -173,12 +200,17 @@ impl ClapPlugin for LemonPeakController {
     const CLAP_DESCRIPTION: Option<&'static str> = Some("Lemon Studio's peak controller");
     const CLAP_MANUAL_URL: Option<&'static str> = None;
     const CLAP_SUPPORT_URL: Option<&'static str> = None;
-    const CLAP_FEATURES: &'static [ClapFeature] = &[ClapFeature::AudioEffect, ClapFeature::Analyzer, ClapFeature::Stereo];
+    const CLAP_FEATURES: &'static [ClapFeature] = &[
+        ClapFeature::AudioEffect,
+        ClapFeature::Analyzer,
+        ClapFeature::Stereo,
+    ];
 }
 
 impl Vst3Plugin for LemonPeakController {
     const VST3_CLASS_ID: [u8; 16] = *b"LemonStudioPeakC";
-    const VST3_SUBCATEGORIES: &'static [Vst3SubCategory] = &[Vst3SubCategory::Fx, Vst3SubCategory::Analyzer];
+    const VST3_SUBCATEGORIES: &'static [Vst3SubCategory] =
+        &[Vst3SubCategory::Fx, Vst3SubCategory::Analyzer];
 }
 
 // Built as a plugin module: the C entry points hosts look for. Linked into Lemon Studio (`linked` feature): only the
@@ -197,6 +229,9 @@ mod tests {
     fn a_new_instance_is_the_originals_default() {
         let p = LemonPeakController::default();
         assert_eq!(p.core.s, os_engine::effects::peak_ctrl::Settings::default());
-        assert_eq!(<LemonPeakController as Plugin>::NAME, "Lemon Peak Controller");
+        assert_eq!(
+            <LemonPeakController as Plugin>::NAME,
+            "Lemon Peak Controller"
+        );
     }
 }

@@ -74,14 +74,21 @@ impl Articulator {
     /// The articulator a state lacks (Lemon Studio choice; FL's own defaults were not measured): envelope and LFO off,
     /// every map flat at its default level (1 on product articulators, 0.5 on bipolar ones), so it takes no part.
     pub fn neutral(module: usize, art: usize) -> Self {
-        let level = if crate::patch::bipolar(module, art) { 0.5 } else { 1.0 };
+        let level = if crate::patch::bipolar(module, art) {
+            0.5
+        } else {
+            1.0
+        };
         let map = || {
             let mut c = Curve::default_of(MAP);
             c.points[0].level = level;
             c.prepare();
             c
         };
-        let mut art = Articulator { maps: std::array::from_fn(|_| map()), ..Articulator::default() };
+        let mut art = Articulator {
+            maps: std::array::from_fn(|_| map()),
+            ..Articulator::default()
+        };
         // Honeydew (vendored change, #180): a product articulator's envelope is flat at 1 and its amount 1, so that
         // switching it on takes no part until it is shaped (both were 0, which left an operator's volume silent).
         if level == 1.0 {
@@ -112,7 +119,15 @@ pub struct OpBlock {
 
 impl Default for OpBlock {
     fn default() -> Self {
-        OpBlock { ratio: 10000, offset: 0, noise: 0, levels: vec![0.0; 256], phases: vec![0.0; 256], shape: [0; 5], flags: [0; 8] }
+        OpBlock {
+            ratio: 10000,
+            offset: 0,
+            noise: 0,
+            levels: vec![0.0; 256],
+            phases: vec![0.0; 256],
+            shape: [0; 5],
+            flags: [0; 8],
+        }
     }
 }
 
@@ -138,7 +153,14 @@ pub struct FilterBlock {
 
 impl Default for FilterBlock {
     fn default() -> Self {
-        FilterBlock { oversample: false, track: false, shaper_on: false, kind: 0, shaper: Curve::default_of(MAP), bipolar: false }
+        FilterBlock {
+            oversample: false,
+            track: false,
+            shaper_on: false,
+            kind: 0,
+            shaper: Curve::default_of(MAP),
+            bipolar: false,
+        }
     }
 }
 
@@ -174,7 +196,11 @@ pub struct ReverbSettings {
 
 impl Default for ReverbSettings {
     fn default() -> Self {
-        ReverbSettings { knobs: [75, 40, 0, 40, 100, 15, 40, 2, 25], on: false, tempo: false }
+        ReverbSettings {
+            knobs: [75, 40, 0, 40, 100, 15, 40, 2, 25],
+            on: false,
+            tempo: false,
+        }
     }
 }
 
@@ -188,7 +214,14 @@ pub struct EqSettings {
 
 impl Default for EqSettings {
     fn default() -> Self {
-        EqSettings { mode: 0, bands: [[0, 5777, 17500, 0], [0, 33145, 17500, 1], [0, 55825, 17500, 2]] }
+        EqSettings {
+            mode: 0,
+            bands: [
+                [0, 5777, 17500, 0],
+                [0, 33145, 17500, 1],
+                [0, 55825, 17500, 2],
+            ],
+        }
     }
 }
 
@@ -240,7 +273,12 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         let modules = (0..MODULES)
-            .map(|m| Module { arts: (0..arts_of(m)).map(|a| Articulator::neutral(m, a)).collect(), ..Module::default() })
+            .map(|m| Module {
+                arts: (0..arts_of(m))
+                    .map(|a| Articulator::neutral(m, a))
+                    .collect(),
+                ..Module::default()
+            })
             .collect();
         State {
             version: 25,
@@ -289,11 +327,19 @@ fn switch_count(v: i32) -> usize {
 impl State {
     /// A matrix cell's stored value, 0 when its "cell off" byte is set.
     pub fn cell(&self, row: usize, col: usize) -> i32 {
-        if self.cell_off[row * 9 + col] != 0 { 0 } else { self.matrix[row * 9 + col] }
+        if self.cell_off[row * 9 + col] != 0 {
+            0
+        } else {
+            self.matrix[row * 9 + col]
+        }
     }
 
     pub fn ring_cell(&self, row: usize, col: usize) -> i32 {
-        if self.cell_off[81 + row * 9 + col] != 0 { 0 } else { self.ring[row * 9 + col] }
+        if self.cell_off[81 + row * 9 + col] != 0 {
+            0
+        } else {
+            self.ring[row * 9 + col]
+        }
     }
 
     pub fn switch(&self, n: usize) -> u8 {
@@ -308,14 +354,26 @@ impl State {
     /// A state's stored version int and its unpacked stream (what `layout` points into).
     pub fn unpack(b: &[u8]) -> Option<(i32, Vec<u8>)> {
         let stored = i32::from_le_bytes(b.get(0..4)?.try_into().ok()?);
-        let version = if stored > 0xFFFF { stored >> 16 } else { stored };
-        let body = if version >= 5 { miniz_oxide::inflate::decompress_to_vec_zlib(&b[4..]).ok()? } else { b[4..].to_vec() };
+        let version = if stored > 0xFFFF {
+            stored >> 16
+        } else {
+            stored
+        };
+        let body = if version >= 5 {
+            miniz_oxide::inflate::decompress_to_vec_zlib(&b[4..]).ok()?
+        } else {
+            b[4..].to_vec()
+        };
         Some((stored, body))
     }
 
     /// The stored bytes for a version int and an unpacked stream.
     pub fn pack(stored: i32, body: &[u8]) -> Vec<u8> {
-        let version = if stored > 0xFFFF { stored >> 16 } else { stored };
+        let version = if stored > 0xFFFF {
+            stored >> 16
+        } else {
+            stored
+        };
         let mut out = stored.to_le_bytes().to_vec();
         if version >= 5 {
             out.extend(miniz_oxide::deflate::compress_to_vec_zlib(body, 6));
@@ -333,7 +391,11 @@ impl State {
         if stored == 0x7FFF_FFFF || stored >= 0x0019_0004 || stored < 0 {
             return None;
         }
-        let version = if stored > 0xFFFF { stored >> 16 } else { stored };
+        let version = if stored > 0xFFFF {
+            stored >> 16
+        } else {
+            stored
+        };
         let unpacked;
         let body: &[u8] = if version >= 5 {
             unpacked = miniz_oxide::inflate::decompress_to_vec_zlib(&b[4..]).ok()?;
@@ -341,7 +403,10 @@ impl State {
         } else {
             &b[4..]
         };
-        let mut st = State { version, ..State::default() };
+        let mut st = State {
+            version,
+            ..State::default()
+        };
         st.read(&mut Reader::new(body));
         Some(st)
     }
@@ -413,15 +478,24 @@ impl State {
                 n = r.i32()?.max(0) as usize;
             }
             let b = r.bytes(n * 2)?;
-            let u: Vec<u16> = b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+            let u: Vec<u16> = b
+                .chunks_exact(2)
+                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .collect();
             String::from_utf16_lossy(&u)
         } else {
             let n = r.i32()?.max(0) as usize;
             r.bytes(n)?.iter().map(|&c| char::from(c)).collect()
         };
         for m in 0..MODULES {
-            let mut module = Module { arts: Vec::new(), ..Module::default() };
-            let mut ml = ModuleLayout { header: r.at, ..ModuleLayout::default() };
+            let mut module = Module {
+                arts: Vec::new(),
+                ..Module::default()
+            };
+            let mut ml = ModuleLayout {
+                header: r.at,
+                ..ModuleLayout::default()
+            };
             let h = r.ints(10)?;
             ml.block = r.at;
             module.header.copy_from_slice(&h);
@@ -469,7 +543,12 @@ impl State {
     pub fn to_bytes(&self, body: Option<&[u8]>) -> Vec<u8> {
         let mut w = Vec::with_capacity(64 * 1024);
         let int = |w: &mut Vec<u8>, v: i32| w.extend_from_slice(&v.to_le_bytes());
-        for v in [self.main_volume, self.master_lfo, self.main_pitch].iter().chain(&self.matrix).chain(&self.ring).chain(&self.s) {
+        for v in [self.main_volume, self.master_lfo, self.main_pitch]
+            .iter()
+            .chain(&self.matrix)
+            .chain(&self.ring)
+            .chain(&self.s)
+        {
             int(&mut w, *v);
         }
         w.extend_from_slice(&self.cell_off);
@@ -527,9 +606,16 @@ impl State {
                 if let Some(old) = span(block, block.map(|x| x + n)) {
                     b[..n].copy_from_slice(old);
                 }
-                (b[0], b[1], b[40], b[44]) = (u8::from(f.oversample), u8::from(f.track), u8::from(f.shaper_on), f.kind);
+                (b[0], b[1], b[40], b[44]) = (
+                    u8::from(f.oversample),
+                    u8::from(f.track),
+                    u8::from(f.shaper_on),
+                    f.kind,
+                );
                 w.extend_from_slice(&b);
-                let shaper_end = lay.and_then(|l| l.arts.first()).map(|a| a - usize::from(self.version >= 12));
+                let shaper_end = lay
+                    .and_then(|l| l.arts.first())
+                    .map(|a| a - usize::from(self.version >= 12));
                 // The shaper as it was stored unless it was edited.
                 let unedited = |old: &&[u8]| {
                     let mut c = Curve::read(&mut Reader::new(old), MAP);
@@ -548,7 +634,11 @@ impl State {
                     .and_then(|l| l.arts.get(a + 1))
                     .copied()
                     .or_else(|| ml.get(m + 1).map(|l| l.header))
-                    .or(if m + 1 == MODULES { self.layout.end } else { None });
+                    .or(if m + 1 == MODULES {
+                        self.layout.end
+                    } else {
+                        None
+                    });
                 match span(at, next).filter(|old| old.len() >= 16) {
                     Some(old) => {
                         w.extend_from_slice(&old[..4]);
@@ -560,13 +650,24 @@ impl State {
                         let mut r = Reader::new(old);
                         r.at = 16;
                         let mut readable = true;
-                        for (c, kind) in art.curves().zip([ENVELOPE, LFO, MAP, MAP, MAP, MAP, MAP, MAP]) {
+                        for (c, kind) in art
+                            .curves()
+                            .zip([ENVELOPE, LFO, MAP, MAP, MAP, MAP, MAP, MAP])
+                        {
                             let from = r.at;
-                            let was = if readable { Curve::read(&mut r, kind) } else { None };
+                            let was = if readable {
+                                Curve::read(&mut r, kind)
+                            } else {
+                                None
+                            };
                             match was {
                                 Some(mut x) if r.at <= old.len() => {
                                     x.keep_sytrus();
-                                    if x == *c { w.extend_from_slice(&old[from..r.at]) } else { c.write(&mut w) }
+                                    if x == *c {
+                                        w.extend_from_slice(&old[from..r.at])
+                                    } else {
+                                        c.write(&mut w)
+                                    }
                                 }
                                 _ => {
                                     readable = false;
@@ -659,7 +760,13 @@ fn read_articulator(r: &mut Reader) -> Option<Articulator> {
         c.keep_sytrus();
         *m = c;
     }
-    Some(Articulator { base, env_amount, env, lfo, maps })
+    Some(Articulator {
+        base,
+        env_amount,
+        env,
+        lfo,
+        maps,
+    })
 }
 
 #[cfg(test)]
@@ -669,20 +776,30 @@ mod tests {
     /// FL's Sytrus factory presets (FL's install, when present).
     fn factory_states() -> Vec<(std::path::PathBuf, Vec<u8>)> {
         fn walk(dir: &std::path::Path, out: &mut Vec<(std::path::PathBuf, Vec<u8>)>) {
-            let Ok(rd) = std::fs::read_dir(dir) else { return };
+            let Ok(rd) = std::fs::read_dir(dir) else {
+                return;
+            };
             for e in rd.flatten() {
                 let p = e.path();
                 if p.is_dir() {
                     walk(&p, out);
                 } else if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("fst")) {
-                    if let Some(fl) = std::fs::read(&p).ok().and_then(|b| crate::preset::state_from_fst(&b)) {
+                    if let Some(fl) = std::fs::read(&p)
+                        .ok()
+                        .and_then(|b| crate::preset::state_from_fst(&b))
+                    {
                         out.push((p, fl));
                     }
                 }
             }
         }
         let mut out = Vec::new();
-        walk(std::path::Path::new(r"C:\Program Files\Image-Line\FL Studio 2026\Data\Patches\Plugin presets\Generators\Sytrus"), &mut out);
+        walk(
+            std::path::Path::new(
+                r"C:\Program Files\Image-Line\FL Studio 2026\Data\Patches\Plugin presets\Generators\Sytrus",
+            ),
+            &mut out,
+        );
         out
     }
 
@@ -702,16 +819,30 @@ mod tests {
         let states = factory_states();
         let mut exact = 0;
         for (path, fl) in &states {
-            let Some(st) = State::from_bytes(fl) else { continue };
+            let Some(st) = State::from_bytes(fl) else {
+                continue;
+            };
             let (stored, body) = State::unpack(fl).unwrap();
             let (out, back) = reread(&st, Some(&body));
-            assert!(back == st, "{} (version {}) reads back otherwise", path.display(), st.version);
+            assert!(
+                back == st,
+                "{} (version {}) reads back otherwise",
+                path.display(),
+                st.version
+            );
             if stored == 0x0019_0003 {
-                assert!(State::unpack(&out).unwrap().1 == body, "{} is not written back byte for byte", path.display());
+                assert!(
+                    State::unpack(&out).unwrap().1 == body,
+                    "{} is not written back byte for byte",
+                    path.display()
+                );
                 exact += 1;
             }
         }
-        assert!(states.is_empty() || exact > 100, "{exact} version 25 presets");
+        assert!(
+            states.is_empty() || exact > 100,
+            "{exact} version 25 presets"
+        );
     }
 
     /// An edited curve is written fresh and the others as they were stored: every factory preset with its first
@@ -720,13 +851,20 @@ mod tests {
     fn edited_curves_write_back() {
         let states = factory_states();
         for (path, fl) in states.iter().step_by(7) {
-            let Some(mut st) = State::from_bytes(fl) else { continue };
+            let Some(mut st) = State::from_bytes(fl) else {
+                continue;
+            };
             let (_, body) = State::unpack(fl).unwrap();
             crate::ctl::set(&mut st, crate::ctl::Field::Part(0, OP_VOLUME, 0, 1), 77);
             crate::ctl::set(&mut st, crate::ctl::Field::Part(0, OP_VOLUME, 1, 6), 1);
             crate::ctl::set(&mut st, crate::ctl::Field::Part(7, F_CUTOFF, 4, 0), 1);
             let (_, back) = reread(&st, Some(&body));
-            assert!(back == st, "{} (version {}) reads back otherwise", path.display(), st.version);
+            assert!(
+                back == st,
+                "{} (version {}) reads back otherwise",
+                path.display(),
+                st.version
+            );
             assert_eq!(back.modules[0].arts[OP_VOLUME].env.scales[0], 77);
         }
     }
@@ -737,7 +875,10 @@ mod tests {
     fn the_default_patch_writes_a_state() {
         let mut st = crate::preset::default_patch();
         let (out, back) = reread(&st, None);
-        assert_eq!((back.matrix, back.modules[0].header, back.name.as_str()), (st.matrix, st.modules[0].header, "Init"));
+        assert_eq!(
+            (back.matrix, back.modules[0].header, back.name.as_str()),
+            (st.matrix, st.modules[0].header, "Init")
+        );
         assert_eq!(back.modules[0].op, st.modules[0].op);
         let (_, body) = State::unpack(&out).unwrap();
         let again = State::from_bytes(&out).unwrap();
@@ -756,6 +897,11 @@ mod tests {
         let st = State::from_bytes(&b).expect("state");
         assert!(st.version >= 5);
         assert_eq!(st.modules.len(), MODULES);
-        assert!(st.modules.iter().enumerate().all(|(m, x)| x.arts.len() == arts_of(m)));
+        assert!(
+            st.modules
+                .iter()
+                .enumerate()
+                .all(|(m, x)| x.arts.len() == arts_of(m))
+        );
     }
 }

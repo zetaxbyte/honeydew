@@ -51,7 +51,15 @@ impl Recorder {
 
     /// Goes through a block of input (`l`, `r`), calling `keep(i)` for every frame to record, in order. The For limit
     /// does not stop it: the take keeps its last frames (`Shared::drain`).
-    pub fn block(&mut self, when: u8, playing: bool, rate: u32, l: &[f32], r: &[f32], mut keep: impl FnMut(usize)) -> Block {
+    pub fn block(
+        &mut self,
+        when: u8,
+        playing: bool,
+        rate: u32,
+        l: &[f32],
+        r: &[f32],
+        mut keep: impl FnMut(usize),
+    ) -> Block {
         let hold = (HOLD_SECONDS * rate as f64) as usize;
         let mut out = Block::default();
         for i in 0..l.len().min(r.len()) {
@@ -100,7 +108,13 @@ unsafe impl Send for Ring {}
 impl Ring {
     pub fn new(frames: usize) -> Ring {
         let n = frames.next_power_of_two().max(2);
-        Ring { buf: (0..n).map(|_| std::cell::UnsafeCell::new([0.0; 2])).collect(), head: AtomicUsize::new(0), tail: AtomicUsize::new(0) }
+        Ring {
+            buf: (0..n)
+                .map(|_| std::cell::UnsafeCell::new([0.0; 2]))
+                .collect(),
+            head: AtomicUsize::new(0),
+            tail: AtomicUsize::new(0),
+        }
     }
 
     pub fn capacity(&self) -> usize {
@@ -151,9 +165,16 @@ mod tests {
 
     #[test]
     fn when_modes() {
-        let quiet_loud: Vec<f32> = (0..2000).map(|i| if (500..600).contains(&i) { 0.5 } else { 0.0 }).collect();
+        let quiet_loud: Vec<f32> = (0..2000)
+            .map(|i| if (500..600).contains(&i) { 0.5 } else { 0.0 })
+            .collect();
         // Now: everything.
-        assert_eq!(run(&mut Recorder::default(), WHEN_NOW, false, &quiet_loud).0.len(), 2000);
+        assert_eq!(
+            run(&mut Recorder::default(), WHEN_NOW, false, &quiet_loud)
+                .0
+                .len(),
+            2000
+        );
         // On input: from the first loud frame on, continuously.
         let (v, _) = run(&mut Recorder::default(), WHEN_ON_INPUT, false, &quiet_loud);
         assert_eq!((v[0], v.len()), (500, 1500));
@@ -161,10 +182,23 @@ mod tests {
         let (v, _) = run(&mut Recorder::default(), WHEN_INPUT, false, &quiet_loud);
         assert_eq!((v[0], *v.last().unwrap(), v.len()), (500, 1099, 600));
         // On play: while the host plays.
-        assert!(run(&mut Recorder::default(), WHEN_ON_PLAY, false, &quiet_loud).0.is_empty());
-        assert_eq!(run(&mut Recorder::default(), WHEN_ON_PLAY, true, &quiet_loud).0.len(), 2000);
+        assert!(
+            run(&mut Recorder::default(), WHEN_ON_PLAY, false, &quiet_loud)
+                .0
+                .is_empty()
+        );
+        assert_eq!(
+            run(&mut Recorder::default(), WHEN_ON_PLAY, true, &quiet_loud)
+                .0
+                .len(),
+            2000
+        );
         // −60 dBFS is the line.
-        assert!(run(&mut Recorder::default(), WHEN_ON_INPUT, false, &[0.001; 10]).0.is_empty());
+        assert!(
+            run(&mut Recorder::default(), WHEN_ON_INPUT, false, &[0.001; 10])
+                .0
+                .is_empty()
+        );
     }
 
     #[test]

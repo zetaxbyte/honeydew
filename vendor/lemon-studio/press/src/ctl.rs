@@ -33,7 +33,9 @@ pub fn bipolar(k: usize) -> bool {
 
 /// The band and the band parameter of index `k` (none for the global ones).
 pub fn band_param(k: usize) -> Option<(usize, usize)> {
-    (7..PARAMS).contains(&k).then(|| ((k - 7) / 13, (k - 7) % 13))
+    (7..PARAMS)
+        .contains(&k)
+        .then(|| ((k - 7) / 13, (k - 7) % 13))
 }
 
 /// The hint's name of setting `k` (FL's hint names, measured).
@@ -66,7 +68,11 @@ pub fn name(k: usize) -> &'static str {
 
 /// A gain as dB and as a factor: `0.0dB 1.00`, `-INFdB 0.00`.
 pub fn gain_text(g: f64) -> String {
-    let db = if g > 0.0 { format!("{:.1}", 20.0 * g.log10()) } else { "-INF".into() };
+    let db = if g > 0.0 {
+        format!("{:.1}", 20.0 * g.log10())
+    } else {
+        "-INF".into()
+    };
     format!("{db}dB {g:.2}")
 }
 
@@ -92,7 +98,13 @@ pub fn text(k: usize, v: i32) -> String {
         P_LOW_SLOPE | P_HIGH_SLOPE => if v == 0 { "12dB" } else { "24dB" }.into(),
         P_LMH_DELAY => format!("{:.2}ms", ms(k, v)),
         P_LMH_MIX => pct(v),
-        P_LOW_CUT => if v < 0 { "Off".into() } else { format!("{}Hz", low_cut_hz(v).round() as i64) },
+        P_LOW_CUT => {
+            if v < 0 {
+                "Off".into()
+            } else {
+                format!("{}Hz", low_cut_hz(v).round() as i64)
+            }
+        }
         _ => match (k - 7) % 13 {
             B_MODE => MODE_NAMES[v.clamp(0, 3) as usize].into(),
             B_PRE | B_POST | B_CEIL => gain_text(f64::from(gain(v))),
@@ -121,7 +133,13 @@ fn amount(k: usize, v: i32) -> Option<f64> {
     let f = f64::from(v);
     Some(match k {
         P_LOW_FREQ | P_HIGH_FREQ => f64::from(crossover_hz(v)),
-        P_LOW_SLOPE | P_HIGH_SLOPE => if v == 0 { 12.0 } else { 24.0 },
+        P_LOW_SLOPE | P_HIGH_SLOPE => {
+            if v == 0 {
+                12.0
+            } else {
+                24.0
+            }
+        }
         P_LMH_DELAY => ms(k, v),
         P_LMH_MIX => f.abs() / 10.0,
         P_LOW_CUT if v < 0 => return None,
@@ -146,7 +164,10 @@ fn amount(k: usize, v: i32) -> Option<f64> {
 pub fn parse(k: usize, s: &str, cur: i32) -> Option<i32> {
     let t = s.trim().to_ascii_lowercase();
     let (lo, hi) = range(k);
-    let num: String = t.chars().take_while(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | '+')).collect();
+    let num: String = t
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | '+'))
+        .collect();
     let x = num.parse::<f64>().ok().map(|x| match band_param(k) {
         Some((_, B_SEP)) if t.contains("sep") => -x.abs(),
         Some((_, B_THRES)) if t.ends_with('a') => -x.abs(),
@@ -156,16 +177,27 @@ pub fn parse(k: usize, s: &str, cur: i32) -> Option<i32> {
     // saturation"); a named value reads as none.
     let reads = |v: i32| -> Option<f64> {
         let s = text(k, v);
-        let n: String = s.chars().take_while(|c| c.is_ascii_digit() || matches!(c, '.' | '-')).collect();
+        let n: String = s
+            .chars()
+            .take_while(|c| c.is_ascii_digit() || matches!(c, '.' | '-'))
+            .collect();
         match band_param(k) {
             Some((_, B_SEP | B_THRES)) if v == 0 => Some(0.0),
-            Some((_, B_SEP | B_THRES)) => n.parse::<f64>().ok().map(|r| if s.ends_with("separated") || s.contains("mode A") { -r } else { r }),
+            Some((_, B_SEP | B_THRES)) => n.parse::<f64>().ok().map(|r| {
+                if s.ends_with("separated") || s.contains("mode A") {
+                    -r
+                } else {
+                    r
+                }
+            }),
             _ if amount(k, v).is_none() => None,
             _ => n.parse().ok(),
         }
     };
     // The values that show the typed text: by the text itself (a named value's too), else by its number.
-    let mut same: Vec<i32> = (lo..=hi).filter(|&v| text(k, v).to_ascii_lowercase() == t).collect();
+    let mut same: Vec<i32> = (lo..=hi)
+        .filter(|&v| text(k, v).to_ascii_lowercase() == t)
+        .collect();
     if same.is_empty() {
         if k == P_LOW_CUT && t.starts_with("off") {
             return Some(-1);
@@ -180,7 +212,11 @@ pub fn parse(k: usize, s: &str, cur: i32) -> Option<i32> {
         (Some(a), Some(x)) => (a - x).abs(),
         _ => f64::INFINITY,
     };
-    let pool: Vec<i32> = if same.is_empty() { (lo..=hi).filter(|&v| amount(k, v).is_some()).collect() } else { same };
+    let pool: Vec<i32> = if same.is_empty() {
+        (lo..=hi).filter(|&v| amount(k, v).is_some()).collect()
+    } else {
+        same
+    };
     pool.into_iter().min_by(|a, b| near(a).total_cmp(&near(b)))
 }
 
@@ -228,7 +264,10 @@ mod tests {
             assert_eq!(text(k, v), t, "{k} at {v}");
         }
         let p = |k, s| parse(k, s, default(k));
-        assert_eq!(p(P_LOW_FREQ, "200 Hz").map(|v| text(P_LOW_FREQ, v)), Some("200Hz".into()));
+        assert_eq!(
+            p(P_LOW_FREQ, "200 Hz").map(|v| text(P_LOW_FREQ, v)),
+            Some("200Hz".into())
+        );
         assert_eq!(p(P_LOW_CUT, "off"), Some(-1));
         assert_eq!(p(b(B_PRE), "0"), Some(1000));
         assert_eq!(p(b(B_SEP), "50% separated"), Some(-500));

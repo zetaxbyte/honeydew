@@ -10,18 +10,18 @@
 // spec: plugins/lemon-delay.md (§2 controls, §3 hints, §4 interaction), plugins/host-link.md
 
 use std::any::Any;
-use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 
 use nih_plug::prelude::*;
 use os_engine::effects::delay as dsp;
-use os_plugkit::vals::Vals;
 use os_plugkit::MenuDef;
+use os_plugkit::vals::Vals;
 use os_ui::kit::menu::{MenuItem, MenuStyle};
 
-use crate::params::{self, DelayParams, DEFS};
-use crate::view::{self, Target, ViewState};
 use crate::Shared;
+use crate::params::{self, DEFS, DelayParams};
+use crate::view::{self, Target, ViewState};
 
 pub struct DelayEditor {
     pub params: Arc<DelayParams>,
@@ -57,20 +57,43 @@ impl DelayEditor {
 }
 
 impl Editor for DelayEditor {
-    fn spawn(&self, parent: ParentWindowHandle, context: Arc<dyn GuiContext>) -> Box<dyn Any + Send> {
+    fn spawn(
+        &self,
+        parent: ParentWindowHandle,
+        context: Arc<dyn GuiContext>,
+    ) -> Box<dyn Any + Send> {
         let scale = f32::from_bits(self.scale.load(Ordering::Relaxed));
         match parent {
             #[cfg(windows)]
-            ParentWindowHandle::Win32Hwnd(hwnd) => {
-                Box::new(win32::open(hwnd, scale, self.params.clone(), self.shared.clone(), context, self.hwnd.clone()))
-            }
+            ParentWindowHandle::Win32Hwnd(hwnd) => Box::new(win32::open(
+                hwnd,
+                scale,
+                self.params.clone(),
+                self.shared.clone(),
+                context,
+                self.hwnd.clone(),
+            )),
             #[cfg(any(target_os = "linux", all(feature = "embed", not(target_os = "macos"))))]
-            ParentWindowHandle::X11Window(window) => Box::new(gui::open(window, scale, self.params.clone(), self.shared.clone(), context, &self.slot)),
+            ParentWindowHandle::X11Window(window) => Box::new(gui::open(
+                window,
+                scale,
+                self.params.clone(),
+                self.shared.clone(),
+                context,
+                &self.slot,
+            )),
             // macOS hosts set no scale (sizes are points): the editor paints at its window's backing scale.
             #[cfg(target_os = "macos")]
             ParentWindowHandle::AppKitNsView(view) => {
                 let scale = os_plugkit::gui::backing_scale(view as usize);
-                Box::new(gui::open(view as usize, scale, self.params.clone(), self.shared.clone(), context, &self.slot))
+                Box::new(gui::open(
+                    view as usize,
+                    scale,
+                    self.params.clone(),
+                    self.shared.clone(),
+                    context,
+                    &self.slot,
+                ))
             }
             // Elsewhere no editor opens yet.
             _ => {
@@ -175,7 +198,12 @@ pub fn ids() -> impl Iterator<Item = &'static str> {
 
 /// Whether a value text shows the typed text (case and spaces aside).
 fn shows(text: &str, typed: &str) -> bool {
-    let key = |s: &str| s.chars().filter(|c| !c.is_whitespace()).flat_map(char::to_lowercase).collect::<String>();
+    let key = |s: &str| {
+        s.chars()
+            .filter(|c| !c.is_whitespace())
+            .flat_map(char::to_lowercase)
+            .collect::<String>()
+    };
     key(text) == key(typed)
 }
 
@@ -195,9 +223,24 @@ pub struct Logic {
 }
 
 impl Logic {
-    pub fn new(params: Arc<DelayParams>, shared: Arc<Shared>, ctx: Option<Arc<dyn GuiContext>>) -> Self {
+    pub fn new(
+        params: Arc<DelayParams>,
+        shared: Arc<Shared>,
+        ctx: Option<Arc<dyn GuiContext>>,
+    ) -> Self {
         let vals = Vals::new(&*params, params.live.clone(), ctx);
-        let mut l = Logic { vals, params, shared, view: ViewState::default(), hits: Vec::new(), drag: None, hint: String::new(), copied: None, hosted: false, notch: None };
+        let mut l = Logic {
+            vals,
+            params,
+            shared,
+            view: ViewState::default(),
+            hits: Vec::new(),
+            drag: None,
+            hint: String::new(),
+            copied: None,
+            hosted: false,
+            notch: None,
+        };
         l.sync_shown();
         l
     }
@@ -207,14 +250,24 @@ impl Logic {
     }
 
     fn hit(&self, x: f32, y: f32) -> Option<(Target, os_ui::Rect)> {
-        self.hits.iter().rev().find(|h| h.r.contains(x, y)).map(|h| (h.t.clone(), h.r))
+        self.hits
+            .iter()
+            .rev()
+            .find(|h| h.r.contains(x, y))
+            .map(|h| (h.t.clone(), h.r))
     }
 
     /// The time's text follows the shown sync and the cutoff's the shown filter mode (also before the host confirms
     /// them).
     fn sync_shown(&mut self) {
-        self.params.shown.sync.store(self.vals.plain("sync") > 0.5, Ordering::Relaxed);
-        self.params.shown.filter.store(self.vals.plain("filter").round() as i32, Ordering::Relaxed);
+        self.params
+            .shown
+            .sync
+            .store(self.vals.plain("sync") > 0.5, Ordering::Relaxed);
+        self.params
+            .shown
+            .filter
+            .store(self.vals.plain("filter").round() as i32, Ordering::Relaxed);
     }
 
     fn hint_for(&mut self, t: Option<&Target>) -> String {
@@ -249,14 +302,21 @@ impl Logic {
 
     fn begin_drag(&mut self, id: &str, px: f32, across: bool, t: Target) -> Vec<Act> {
         self.vals.begin(id);
-        self.drag = Some(Drag { id: id.into(), v: self.vals.norm(id), px, across });
+        self.drag = Some(Drag {
+            id: id.into(),
+            v: self.vals.norm(id),
+            px,
+            across,
+        });
         self.view.pressed = Some(t);
         vec![Act::Repaint, Act::Lock]
     }
 
     pub fn down(&mut self, x: f32, y: f32, btn: Btn, m: Mods, _dbl: bool) -> Vec<Act> {
         self.view.mouse = Some((x, y));
-        let Some((t, _)) = self.hit(x, y) else { return vec![] };
+        let Some((t, _)) = self.hit(x, y) else {
+            return vec![];
+        };
         let id = t.id().to_string();
         let mut acts = vec![Act::Repaint];
         match (&t, btn) {
@@ -266,8 +326,12 @@ impl Logic {
             (_, Btn::Middle) => self.reset(&id),
             (_, Btn::Right) => acts.push(Act::Menu(MenuReq::Param(id), x, y)),
             (Target::Knob(_), Btn::Left) => acts = self.begin_drag(&id, KNOB_PX, false, t.clone()),
-            (Target::Fader(_), Btn::Left) => acts = self.begin_drag(&id, view::FADER_BOT - view::FADER_TOP, false, t.clone()),
-            (Target::Slider(_), Btn::Left) => acts = self.begin_drag(&id, view::SLIDER_X1 - view::SLIDER_X0, true, t.clone()),
+            (Target::Fader(_), Btn::Left) => {
+                acts = self.begin_drag(&id, view::FADER_BOT - view::FADER_TOP, false, t.clone())
+            }
+            (Target::Slider(_), Btn::Left) => {
+                acts = self.begin_drag(&id, view::SLIDER_X1 - view::SLIDER_X0, true, t.clone())
+            }
             (Target::Switch(_), Btn::Left) => {
                 let on = self.vals.plain(&id) > 0.5;
                 self.edit(&id, if on { 0.0 } else { 1.0 });
@@ -283,7 +347,9 @@ impl Logic {
 
     /// Mouse movement during a locked drag (logical px since the last event).
     pub fn delta(&mut self, dx: f32, dy: f32, m: Mods) -> Vec<Act> {
-        let Some(Drag { id, v, px, across }) = self.drag.clone() else { return vec![] };
+        let Some(Drag { id, v, px, across }) = self.drag.clone() else {
+            return vec![];
+        };
         let f = if m.ctrl { FINE } else { 1.0 };
         let moved = if across { dx } else { -dy };
         let v = (v + moved * f / px).clamp(0.0, 1.0);
@@ -297,7 +363,9 @@ impl Logic {
     }
 
     pub fn up(&mut self, _btn: Btn) -> Vec<Act> {
-        let Some(d) = self.drag.take() else { return vec![] };
+        let Some(d) = self.drag.take() else {
+            return vec![];
+        };
         self.vals.end(&d.id);
         self.view.pressed = None;
         vec![Act::Repaint]
@@ -320,8 +388,15 @@ impl Logic {
 
     /// Wheel: one step per notch (1/128 of the range for the settings with many steps); fractions of a notch add up.
     pub fn wheel(&mut self, x: f32, y: f32, notches: f32, m: Mods) -> Vec<Act> {
-        let Some((t, _)) = self.hit(x, y).filter(|(t, _)| *t != Target::Logo) else { return vec![] };
-        let acc = self.notch.take().filter(|(n, _)| *n == t).map_or(0.0, |(_, a)| a) + notches;
+        let Some((t, _)) = self.hit(x, y).filter(|(t, _)| *t != Target::Logo) else {
+            return vec![];
+        };
+        let acc = self
+            .notch
+            .take()
+            .filter(|(n, _)| *n == t)
+            .map_or(0.0, |(_, a)| a)
+            + notches;
         let n = acc.trunc();
         self.notch = Some((t.clone(), acc - n));
         if n == 0.0 {
@@ -330,13 +405,20 @@ impl Logic {
         let id = t.id().to_string();
         let (lo, hi) = Self::range(&id);
         let steps = (hi - lo) as f32;
-        let step = if steps > WHEEL_STEPS { (steps / WHEEL_STEPS).round() } else { 1.0 };
+        let step = if steps > WHEEL_STEPS {
+            (steps / WHEEL_STEPS).round()
+        } else {
+            1.0
+        };
         let sync = self.vals.plain("sync") > 0.5;
         let mut plain = self.vals.plain(&id);
         for _ in 0..n.abs() as u32 {
             let next = (plain + n.signum() * step).clamp(lo as f32, hi as f32);
             plain = match (params::index(&id), m.shift) {
-                (Some(k), false) => params::snap_step(k, plain.round() as i32, next.round() as i32, n > 0.0, sync) as f32,
+                (Some(k), false) => {
+                    params::snap_step(k, plain.round() as i32, next.round() as i32, n > 0.0, sync)
+                        as f32
+                }
                 _ => next,
             };
         }
@@ -354,11 +436,18 @@ impl Logic {
                 m.add(MenuItem::item("Reset"), Cmd::Reset(id.clone()));
                 m.sep(Cmd::None);
                 m.add(MenuItem::item("Copy value"), Cmd::CopyValue(id.clone()));
-                m.add(MenuItem::item("Paste value").enabled(self.copied.is_some()), Cmd::PasteValue(id.clone()));
+                m.add(
+                    MenuItem::item("Paste value").enabled(self.copied.is_some()),
+                    Cmd::PasteValue(id.clone()),
+                );
                 m.add(MenuItem::item("Enter value..."), Cmd::TypeIn(id.clone()));
                 // Automation belongs to the host: offered when Lemon Studio hosts the editor (host link).
                 m.sep(Cmd::None);
-                m.add(MenuItem::item("Create automation clip").enabled(self.hosted || cfg!(feature = "embed")), Cmd::Automate(id.clone()));
+                m.add(
+                    MenuItem::item("Create automation clip")
+                        .enabled(self.hosted || cfg!(feature = "embed")),
+                    Cmd::Automate(id.clone()),
+                );
                 m.sep(Cmd::None);
                 m.add(MenuItem::item("About Lemon Delay..."), Cmd::About);
                 m
@@ -366,9 +455,16 @@ impl Logic {
             MenuReq::About => {
                 let mut m = MenuDef::new(MenuStyle::Context);
                 m.head("Lemon Delay", Cmd::None);
-                m.add(MenuItem::item(&format!("Version {}", env!("CARGO_PKG_VERSION"))).enabled(false), Cmd::None);
+                m.add(
+                    MenuItem::item(&format!("Version {}", env!("CARGO_PKG_VERSION")))
+                        .enabled(false),
+                    Cmd::None,
+                );
                 // Honeydew (vendored change): no other maker's product names in the app.
-                m.add(MenuItem::item("Lemon Studio's stereo delay").enabled(false), Cmd::None);
+                m.add(
+                    MenuItem::item("Lemon Studio's stereo delay").enabled(false),
+                    Cmd::None,
+                );
                 m
             }
         }
@@ -385,7 +481,13 @@ impl Logic {
                 }
             }
             Cmd::TypeIn(id) => return vec![Act::TypeIn(id, x, y)],
-            Cmd::Automate(id) => return ids().position(|i| i == id).map(Act::Automate).into_iter().collect(),
+            Cmd::Automate(id) => {
+                return ids()
+                    .position(|i| i == id)
+                    .map(Act::Automate)
+                    .into_iter()
+                    .collect();
+            }
             Cmd::About => return vec![Act::Menu(MenuReq::About, x, y)],
         }
         vec![Act::Repaint]
@@ -406,7 +508,11 @@ impl Logic {
             return;
         }
         let d = self.vals.default_norm(id);
-        if let Some(n) = if typed_at(self, d) { Some(d) } else { self.vals.parse(id, text) } {
+        if let Some(n) = if typed_at(self, d) {
+            Some(d)
+        } else {
+            self.vals.parse(id, text)
+        } {
             self.edit(id, n);
         }
     }
@@ -414,7 +520,11 @@ impl Logic {
     /// Paints the editor; `hint` is drawn when the host does not show it.
     pub fn paint(&mut self, c: &mut os_ui::Canvas, palette: &os_theme::Palette) {
         self.sync_shown();
-        let hint = if self.hosted { String::new() } else { self.hint.clone() };
+        let hint = if self.hosted {
+            String::new()
+        } else {
+            self.hint.clone()
+        };
         self.hits = view::paint(c, palette, &self.vals, &self.view, &hint);
     }
 }
@@ -425,8 +535,8 @@ impl Logic {
 #[cfg(windows)]
 mod win32 {
     use std::ffi::c_void;
-    use std::sync::atomic::{AtomicIsize, Ordering};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicIsize, Ordering};
 
     use nih_plug::prelude::GuiContext;
     use os_plugkit::win::{self as pw, CursorLock};
@@ -436,13 +546,15 @@ mod win32 {
     use windows_sys::Win32::Graphics::Gdi::InvalidateRect;
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::Controls::WM_MOUSELEAVE;
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+    };
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
     use super::{Act, Btn, Logic, Mods};
+    use crate::Shared;
     use crate::params::DelayParams;
     use crate::view;
-    use crate::Shared;
 
     const TIMER: usize = 1;
     const WM_CHANGED: u32 = WM_APP + 1;
@@ -487,7 +599,14 @@ mod win32 {
         Mods { ctrl, shift, alt }
     }
 
-    pub fn open(parent: *mut c_void, scale: f32, params: Arc<DelayParams>, shared: Arc<Shared>, ctx: Arc<dyn GuiContext>, slot: Arc<AtomicIsize>) -> Handle {
+    pub fn open(
+        parent: *mut c_void,
+        scale: f32,
+        params: Arc<DelayParams>,
+        shared: Arc<Shared>,
+        ctx: Arc<dyn GuiContext>,
+        slot: Arc<AtomicIsize>,
+    ) -> Handle {
         let scale = if scale > 0.0 { scale } else { 1.0 };
         let px = |v: u32| (v as f32 * scale).round() as u32;
         let size = (px(view::W), px(view::H));
@@ -531,7 +650,11 @@ mod win32 {
 
     unsafe fn state(hwnd: HWND) -> Option<&'static mut Win> {
         let p = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut Win;
-        if p.is_null() { None } else { Some(unsafe { &mut *p }) }
+        if p.is_null() {
+            None
+        } else {
+            Some(unsafe { &mut *p })
+        }
     }
 
     unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -552,7 +675,9 @@ mod win32 {
                 }
                 return DefWindowProcW(hwnd, msg, wp, lp);
             }
-            let Some(w) = state(hwnd) else { return DefWindowProcW(hwnd, msg, wp, lp) };
+            let Some(w) = state(hwnd) else {
+                return DefWindowProcW(hwnd, msg, wp, lp);
+            };
             if msg == os_hostlink::message() {
                 return w.host_link(wp, lp);
             }
@@ -566,7 +691,8 @@ mod win32 {
                     w.poll();
                     0
                 }
-                WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN | WM_RBUTTONDBLCLK | WM_MBUTTONDOWN => {
+                WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN | WM_RBUTTONDBLCLK
+                | WM_MBUTTONDOWN => {
                     SetFocus(hwnd);
                     let (x, y) = w.mouse(lp);
                     let btn = match msg {
@@ -583,13 +709,20 @@ mod win32 {
                 }
                 WM_MOUSEMOVE => {
                     if !w.tracking {
-                        let mut tme = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
+                        let mut tme = TRACKMOUSEEVENT {
+                            cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                            dwFlags: TME_LEAVE,
+                            hwndTrack: hwnd,
+                            dwHoverTime: 0,
+                        };
                         TrackMouseEvent(&mut tme);
                         w.tracking = true;
                     }
                     if let Some((dx, dy)) = w.lock.delta() {
                         if dx != 0 || dy != 0 {
-                            let acts = w.logic.delta(dx as f32 / w.scale, dy as f32 / w.scale, mods());
+                            let acts =
+                                w.logic
+                                    .delta(dx as f32 / w.scale, dy as f32 / w.scale, mods());
                             w.run(acts);
                         }
                         return 0;
@@ -628,7 +761,10 @@ mod win32 {
                     let mut r: RECT = std::mem::zeroed();
                     GetWindowRect(hwnd, &mut r);
                     let (sx, sy) = pw::xy(lp);
-                    let (x, y) = ((sx - r.left) as f32 / w.scale, (sy - r.top) as f32 / w.scale);
+                    let (x, y) = (
+                        (sx - r.left) as f32 / w.scale,
+                        (sy - r.top) as f32 / w.scale,
+                    );
                     let notches = ((wp >> 16) & 0xffff) as u16 as i16 as f32 / 120.0;
                     let acts = w.logic.wheel(x, y, notches, mods());
                     w.run(acts);
@@ -679,7 +815,9 @@ mod win32 {
                     Act::Menu(req, x, y) => {
                         let def = self.logic.menu(&req);
                         let (sx, sy) = self.screen(x, y);
-                        if let Some(cmd) = pw::popup(self.hwnd, sx, sy, &def, &self.palette, self.scale) {
+                        if let Some(cmd) =
+                            pw::popup(self.hwnd, sx, sy, &def, &self.palette, self.scale)
+                        {
                             let acts = self.logic.pick(&req, cmd, x, y);
                             self.run(acts);
                         }
@@ -694,7 +832,11 @@ mod win32 {
                         repaint = true;
                     }
                     Act::Automate(i) => {
-                        os_hostlink::to_host(self.hwnd as isize, os_hostlink::Cmd::Automate, i as isize);
+                        os_hostlink::to_host(
+                            self.hwnd as isize,
+                            os_hostlink::Cmd::Automate,
+                            i as isize,
+                        );
                     }
                 }
             }
@@ -706,7 +848,9 @@ mod win32 {
         /// Answers the host (spec `plugins/host-link.md`): one page, the hint line. Unknown commands return 0.
         unsafe fn host_link(&mut self, wp: WPARAM, lp: LPARAM) -> LRESULT {
             use os_hostlink::{Cmd, PageIcon};
-            let Some(cmd) = Cmd::from_usize(wp) else { return 0 };
+            let Some(cmd) = Cmd::from_usize(wp) else {
+                return 0;
+            };
             match cmd {
                 Cmd::Hello => {
                     self.logic.hosted = true;
@@ -724,7 +868,14 @@ mod win32 {
                     }
                     1
                 }
-                Cmd::Changed | Cmd::Note | Cmd::Automate | Cmd::Audio | Cmd::Resizable | Cmd::SetSize | Cmd::Notes | Cmd::Edited => 0,
+                Cmd::Changed
+                | Cmd::Note
+                | Cmd::Automate
+                | Cmd::Audio
+                | Cmd::Resizable
+                | Cmd::SetSize
+                | Cmd::Notes
+                | Cmd::Edited => 0,
             }
         }
 
@@ -741,8 +892,8 @@ mod win32 {
 
 #[cfg(any(target_os = "linux", target_os = "macos", feature = "embed"))]
 mod gui {
-    use std::sync::atomic::Ordering;
     use std::sync::Arc;
+    use std::sync::atomic::Ordering;
 
     use nih_plug::prelude::GuiContext;
     use os_hostlink::{Cmd, PageIcon, Peer};
@@ -751,9 +902,9 @@ mod gui {
     use os_ui::Canvas;
 
     use super::{Act, Btn, Logic, Mods};
+    use crate::Shared;
     use crate::params::DelayParams;
     use crate::view;
-    use crate::Shared;
 
     /// The editor on its GUI thread.
     struct Ed {
@@ -787,18 +938,46 @@ mod gui {
         }
     }
 
-    pub fn open(parent: px::Parent, scale: f32, params: Arc<DelayParams>, shared: Arc<Shared>, ctx: Arc<dyn GuiContext>, slot: &px::Slot) -> Handle {
+    pub fn open(
+        parent: px::Parent,
+        scale: f32,
+        params: Arc<DelayParams>,
+        shared: Arc<Shared>,
+        ctx: Arc<dyn GuiContext>,
+        slot: &px::Slot,
+    ) -> Handle {
         let scale = if scale > 0.0 { scale } else { 1.0 };
-        let size = ((view::W as f32 * scale).round() as u32, (view::H as f32 * scale).round() as u32);
+        let size = (
+            (view::W as f32 * scale).round() as u32,
+            (view::H as f32 * scale).round() as u32,
+        );
         let sh = shared.clone();
         // One page; joined, the editor keeps its size (it has no strip row of its own).
         let wake = slot.clone();
-        let link = Peer::register(parent as u64, vec![PageIcon::Plugin], (view::W, view::H), move || px::notify(&wake));
+        let link = Peer::register(
+            parent as u64,
+            vec![PageIcon::Plugin],
+            (view::W, view::H),
+            move || px::notify(&wake),
+        );
         let peer = link.clone();
         let thread = px::spawn(parent, size, slot, move |win| {
-            let Ok(canvas) = Canvas::new(size.0, size.1, scale) else { return };
+            let Ok(canvas) = Canvas::new(size.0, size.1, scale) else {
+                return;
+            };
             let logic = Logic::new(params, shared, Some(ctx));
-            let ed = Ed { win, canvas, buf: Vec::new(), scale, size, logic, palette: os_plugkit::palette(), last_hint: String::new(), dirty: true, link: peer };
+            let ed = Ed {
+                win,
+                canvas,
+                buf: Vec::new(),
+                scale,
+                size,
+                logic,
+                palette: os_plugkit::palette(),
+                last_hint: String::new(),
+                dirty: true,
+                link: peer,
+            };
             ed.run();
         });
         if thread.is_none() {
@@ -824,15 +1003,21 @@ mod gui {
                     Input::Tick => self.poll(),
                     Input::Down { x, y, btn: b, dbl } => {
                         let (x, y) = (x / self.scale, y / self.scale);
-                        let acts = self.logic.down(x, y, btn(b), self.mods(), dbl && b == Button::Left);
+                        let acts =
+                            self.logic
+                                .down(x, y, btn(b), self.mods(), dbl && b == Button::Left);
                         self.act(acts);
                     }
                     Input::Move { x, y } => {
-                        let acts = self.logic.moved(x / self.scale, y / self.scale, self.mods());
+                        let acts = self
+                            .logic
+                            .moved(x / self.scale, y / self.scale, self.mods());
                         self.act(acts);
                     }
                     Input::Delta { dx, dy } => {
-                        let acts = self.logic.delta(dx / self.scale, dy / self.scale, self.mods());
+                        let acts = self
+                            .logic
+                            .delta(dx / self.scale, dy / self.scale, self.mods());
                         self.act(acts);
                     }
                     Input::Up { .. } => {
@@ -847,7 +1032,9 @@ mod gui {
                         }
                     }
                     Input::Wheel { x, y, notches } => {
-                        let acts = self.logic.wheel(x / self.scale, y / self.scale, notches, self.mods());
+                        let acts =
+                            self.logic
+                                .wheel(x / self.scale, y / self.scale, notches, self.mods());
                         self.act(acts);
                     }
                     Input::Key { .. } | Input::Drop { .. } => {}
@@ -865,7 +1052,8 @@ mod gui {
         }
 
         fn screen(&self, x: f32, y: f32) -> (i32, i32) {
-            self.win.to_root((x * self.scale) as i32, (y * self.scale) as i32)
+            self.win
+                .to_root((x * self.scale) as i32, (y * self.scale) as i32)
         }
 
         /// Timer / parameter change: expire confirmed overlay values and repaint.
@@ -925,10 +1113,16 @@ mod gui {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use os_engine::effects::delay::{DEFAULTS, FEEDBACK, FILTER, INPUT, PARAMS, SMOOTH, SYNC, TYPE};
+    use os_engine::effects::delay::{
+        DEFAULTS, FEEDBACK, FILTER, INPUT, PARAMS, SMOOTH, SYNC, TYPE,
+    };
 
     fn logic() -> Logic {
-        let mut l = Logic::new(Arc::new(DelayParams::default()), Arc::new(Shared::default()), None);
+        let mut l = Logic::new(
+            Arc::new(DelayParams::default()),
+            Arc::new(Shared::default()),
+            None,
+        );
         paint(&mut l);
         l
     }
@@ -939,7 +1133,12 @@ mod tests {
     }
 
     fn centre(l: &Logic, t: &Target) -> (f32, f32) {
-        let h = l.hits.iter().rev().find(|h| &h.t == t).unwrap_or_else(|| panic!("no hit {t:?}"));
+        let h = l
+            .hits
+            .iter()
+            .rev()
+            .find(|h| &h.t == t)
+            .unwrap_or_else(|| panic!("no hit {t:?}"));
         (h.r.cx(), h.r.cy())
     }
 
@@ -951,9 +1150,19 @@ mod tests {
         }
         assert_eq!(ids().count(), PARAMS);
         for (i, a) in l.hits.iter().enumerate() {
-            assert!(a.r.x >= 0.0 && a.r.y >= 0.0 && a.r.x + a.r.w <= view::W as f32 && a.r.y + a.r.h <= view::H as f32, "{:?}", a.t);
+            assert!(
+                a.r.x >= 0.0
+                    && a.r.y >= 0.0
+                    && a.r.x + a.r.w <= view::W as f32
+                    && a.r.y + a.r.h <= view::H as f32,
+                "{:?}",
+                a.t
+            );
             for b in &l.hits[i + 1..] {
-                let apart = a.r.x + a.r.w <= b.r.x || b.r.x + b.r.w <= a.r.x || a.r.y + a.r.h <= b.r.y || b.r.y + b.r.h <= a.r.y;
+                let apart = a.r.x + a.r.w <= b.r.x
+                    || b.r.x + b.r.w <= a.r.x
+                    || a.r.y + a.r.h <= b.r.y
+                    || b.r.y + b.r.h <= a.r.y;
                 assert!(apart, "{:?} overlaps {:?}", a.t, b.t);
             }
         }
@@ -975,7 +1184,16 @@ mod tests {
         assert_eq!(l.hint, "Feedback level: 87.5%");
         l.wheel(x, y, 1.0, Mods::default());
         assert_eq!(l.vals.plain("fb"), 4247.0);
-        l.down(x, y, Btn::Left, Mods { alt: true, ..Mods::default() }, false);
+        l.down(
+            x,
+            y,
+            Btn::Left,
+            Mods {
+                alt: true,
+                ..Mods::default()
+            },
+            false,
+        );
         assert_eq!(l.vals.plain("fb"), DEFAULTS[FEEDBACK] as f32);
         let acts = l.down(x, y, Btn::Right, Mods::default(), false);
         assert!(matches!(acts.last(), Some(Act::Menu(MenuReq::Param(id), _, _)) if id == "fb"));
@@ -986,7 +1204,14 @@ mod tests {
             l.delta(0.0, -1.0, Mods::default());
         }
         assert_eq!(l.vals.plain("fb"), 4800.0);
-        l.delta(0.0, 0.0, Mods { shift: true, ..Mods::default() });
+        l.delta(
+            0.0,
+            0.0,
+            Mods {
+                shift: true,
+                ..Mods::default()
+            },
+        );
         assert_eq!(l.vals.plain("fb"), 4740.0);
         l.up(Btn::Left);
     }
@@ -1050,12 +1275,32 @@ mod tests {
         assert_eq!(m.find("Reset"), Some(Cmd::Reset("bits".into())));
         assert_eq!(m.find("Enter value..."), Some(Cmd::TypeIn("bits".into())));
         l.vals.edit_plain("bits", 100.0);
-        l.pick(&MenuReq::Param("bits".into()), Cmd::Reset("bits".into()), 0.0, 0.0);
+        l.pick(
+            &MenuReq::Param("bits".into()),
+            Cmd::Reset("bits".into()),
+            0.0,
+            0.0,
+        );
         assert_eq!(l.vals.plain("bits"), 6000.0);
-        assert_eq!(l.pick(&MenuReq::Param("dry".into()), Cmd::Automate("dry".into()), 0.0, 0.0), vec![Act::Automate(25)]);
-        assert!(matches!(l.pick(&MenuReq::Param("dry".into()), Cmd::About, 1.0, 2.0).last(), Some(Act::Menu(MenuReq::About, _, _))));
+        assert_eq!(
+            l.pick(
+                &MenuReq::Param("dry".into()),
+                Cmd::Automate("dry".into()),
+                0.0,
+                0.0
+            ),
+            vec![Act::Automate(25)]
+        );
+        assert!(matches!(
+            l.pick(&MenuReq::Param("dry".into()), Cmd::About, 1.0, 2.0)
+                .last(),
+            Some(Act::Menu(MenuReq::About, _, _))
+        ));
         let (x, y) = centre(&l, &Target::Logo);
-        assert!(matches!(l.down(x, y, Btn::Left, Mods::default(), false).last(), Some(Act::Menu(MenuReq::About, _, _))));
+        assert!(matches!(
+            l.down(x, y, Btn::Left, Mods::default(), false).last(),
+            Some(Act::Menu(MenuReq::About, _, _))
+        ));
         assert_eq!(l.hint, "Lemon Delay");
         assert!(l.wheel(x, y, 1.0, Mods::default()).is_empty());
     }
@@ -1072,7 +1317,15 @@ mod tests {
         assert_eq!(l.vals.plain("fb"), 3094.0);
         l.wheel(x, y, 0.5, Mods::default());
         assert_eq!(l.vals.plain("fb"), 3141.0);
-        l.wheel(x, y, -1.0, Mods { shift: true, ..Mods::default() });
+        l.wheel(
+            x,
+            y,
+            -1.0,
+            Mods {
+                shift: true,
+                ..Mods::default()
+            },
+        );
         assert_eq!(l.vals.plain("fb"), 3094.0);
         // A half notch over another control starts afresh.
         l.wheel(x, y, 0.5, Mods::default());
@@ -1119,7 +1372,12 @@ mod tests {
         assert_ne!(at(80, 15), 0x3c3c3c);
         assert_ne!(at(80, 17), 0x3c3c3c);
         for i in 0..4 {
-            let r = l.hits.iter().find(|h| h.t == Target::Choice("type".into(), i)).unwrap().r;
+            let r = l
+                .hits
+                .iter()
+                .find(|h| h.t == Target::Choice("type".into(), i))
+                .unwrap()
+                .r;
             assert_eq!((r.y, r.h), (40.0 + 16.0 * i as f32, 15.0));
         }
     }
@@ -1128,9 +1386,14 @@ mod tests {
     #[test]
     #[ignore]
     fn render_editor() {
-        let Some(dir) = std::env::var_os("DELAY_PNG") else { return };
+        let Some(dir) = std::env::var_os("DELAY_PNG") else {
+            return;
+        };
         let save = |l: &mut Logic, name: &str, scale: f32| {
-            let (w, h) = ((view::W as f32 * scale) as u32, (view::H as f32 * scale) as u32);
+            let (w, h) = (
+                (view::W as f32 * scale) as u32,
+                (view::H as f32 * scale) as u32,
+            );
             let mut c = os_ui::Canvas::new(w, h, scale).unwrap();
             l.paint(&mut c, &os_plugkit::palette());
             let mut px = vec![0u32; (w * h) as usize];
@@ -1139,13 +1402,25 @@ mod tests {
             for (o, p) in pm.data_mut().chunks_mut(4).zip(&px) {
                 o.copy_from_slice(&[(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]);
             }
-            pm.save_png(std::path::Path::new(&dir).join(format!("{name}.png"))).unwrap();
+            pm.save_png(std::path::Path::new(&dir).join(format!("{name}.png")))
+                .unwrap();
         };
         let mut l = logic();
         l.hint = "Time: 4:0".into();
         save(&mut l, "delay_default", 1.0);
         save(&mut l, "delay_default_x2", 2.0);
-        for (id, v) in [("type", 2), ("sync", 1), ("time", 191), ("mtime", 2000), ("mcut", 1500), ("dtype", 1), ("drive", 4000), ("knee", 3000), ("sym", 4500), ("filter", 2)] {
+        for (id, v) in [
+            ("type", 2),
+            ("sync", 1),
+            ("time", 191),
+            ("mtime", 2000),
+            ("mcut", 1500),
+            ("dtype", 1),
+            ("drive", 4000),
+            ("knee", 3000),
+            ("sym", 4500),
+            ("filter", 2),
+        ] {
             l.vals.edit_plain(id, v as f32);
         }
         save(&mut l, "delay_ping_pong", 1.0);

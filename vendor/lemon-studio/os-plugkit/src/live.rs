@@ -13,8 +13,8 @@
 //! instances never see or wait on each other's edits. Entries are keyed by the parameter's address, which stays put
 //! while the params object lives (behind the plugin's `Arc`).
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use nih_plug::prelude::*;
 
@@ -47,7 +47,11 @@ impl LiveEdits {
         if let Ok(mut l) = self.list.lock() {
             l.retain(|e| e.addr != addr);
             if (norm - host).abs() > 1e-7 {
-                l.push(LiveEdit { addr, norm, base: host });
+                l.push(LiveEdit {
+                    addr,
+                    norm,
+                    base: host,
+                });
             }
             self.any.store(!l.is_empty(), Ordering::Release);
         }

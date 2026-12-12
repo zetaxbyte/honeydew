@@ -20,6 +20,9 @@ impl SysExMessage for Levels {
     }
 
     fn to_buffer(self) -> (Self::Buffer, usize) {
-        (os_hostlink::levels::encode(self.0, self.1), os_hostlink::levels::LEN)
+        (
+            os_hostlink::levels::encode(self.0, self.1),
+            os_hostlink::levels::LEN,
+        )
     }
 }

@@ -53,7 +53,12 @@ const KNOWN: &[&str] = &[
 ];
 /// Windows draws with GDI, which falls back by itself; the outline engine runs there only in tests.
 #[cfg(windows)]
-const KNOWN: &[&str] = &["C:\\Windows\\Fonts\\segoeui.ttf", "C:\\Windows\\Fonts\\msyh.ttc", "C:\\Windows\\Fonts\\malgun.ttf", "C:\\Windows\\Fonts\\seguisym.ttf"];
+const KNOWN: &[&str] = &[
+    "C:\\Windows\\Fonts\\segoeui.ttf",
+    "C:\\Windows\\Fonts\\msyh.ttc",
+    "C:\\Windows\\Fonts\\malgun.ttf",
+    "C:\\Windows\\Fonts\\seguisym.ttf",
+];
 
 /// Files read so far (`None`: unreadable), shared by every engine in the process.
 type Files = HashMap<PathBuf, Option<&'static [u8]>>;
@@ -97,7 +102,10 @@ fn fc_match(c: char) -> Option<(PathBuf, u32)> {
     let text = String::from_utf8(out.stdout).ok()?;
     let mut lines = text.lines();
     let file = lines.next().filter(|f| !f.is_empty())?;
-    let index = lines.next().and_then(|i| i.trim().parse().ok()).unwrap_or(0);
+    let index = lines
+        .next()
+        .and_then(|i| i.trim().parse().ok())
+        .unwrap_or(0);
     Some((PathBuf::from(file), index))
 }
 

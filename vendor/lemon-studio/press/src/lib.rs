@@ -20,8 +20,8 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use nih_plug::prelude::*;
-use os_engine::effects::maximus::state::{State, BANDS};
 use os_engine::effects::maximus::Maximus;
+use os_engine::effects::maximus::state::{BANDS, State};
 
 /// A Maximus state (event 213's bytes) as a persisted field: a hex string.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -29,14 +29,22 @@ pub struct StateBytes(pub Vec<u8>);
 
 impl serde::Serialize for StateBytes {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        s.serialize_str(&self.0.iter().map(|x| format!("{x:02x}")).collect::<String>())
+        s.serialize_str(
+            &self
+                .0
+                .iter()
+                .map(|x| format!("{x:02x}"))
+                .collect::<String>(),
+        )
     }
 }
 
 impl<'de> serde::Deserialize<'de> for StateBytes {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let text = <String as serde::Deserialize>::deserialize(d)?;
-        from_hex(&text).map(StateBytes).ok_or_else(|| serde::de::Error::custom("not a hex string"))
+        from_hex(&text)
+            .map(StateBytes)
+            .ok_or_else(|| serde::de::Error::custom("not a hex string"))
     }
 }
 
@@ -45,7 +53,9 @@ fn from_hex(t: &str) -> Option<Vec<u8>> {
     if t.len() % 2 != 0 {
         return None;
     }
-    t.chunks(2).map(|c| u8::from_str_radix(std::str::from_utf8(c).ok()?, 16).ok()).collect()
+    t.chunks(2)
+        .map(|c| u8::from_str_radix(std::str::from_utf8(c).ok()?, 16).ok())
+        .collect()
 }
 
 /// The persisted field holding the state.
@@ -70,7 +80,10 @@ pub fn fl_from_plugin_state(blob: &[u8]) -> Option<Vec<u8>> {
 
 /// The state a stored blob stands for: the factory default for none, or for one that does not read.
 pub fn state_of(bytes: &[u8]) -> State {
-    (!bytes.is_empty()).then(|| State::from_bytes(bytes)).flatten().unwrap_or_else(State::new_default)
+    (!bytes.is_empty())
+        .then(|| State::from_bytes(bytes))
+        .flatten()
+        .unwrap_or_else(State::new_default)
 }
 
 #[derive(Params)]
@@ -110,7 +123,9 @@ impl PressParams {
     /// An edit from the editor: `st` becomes the state the host saves and the audio thread plays it from its next
     /// block. False, and nothing changes, when the state was replaced since version `version` was read.
     pub fn edited(&self, version: u64, st: State) -> bool {
-        let Ok(mut s) = self.state.write() else { return false };
+        let Ok(mut s) = self.state.write() else {
+            return false;
+        };
         if self.state_version.load(Ordering::Acquire) != version {
             return false;
         }
@@ -123,7 +138,10 @@ impl PressParams {
 
     /// The meters as the audio thread left them.
     pub fn meters(&self) -> [[f32; 2]; BANDS] {
-        self.meters.each_ref().map(|m| m.each_ref().map(|a| f32::from_bits(a.load(Ordering::Relaxed))))
+        self.meters.each_ref().map(|m| {
+            m.each_ref()
+                .map(|a| f32::from_bits(a.load(Ordering::Relaxed)))
+        })
     }
 }
 
@@ -137,7 +155,12 @@ pub struct Press {
 
 impl Default for Press {
     fn default() -> Self {
-        Press { params: Arc::new(PressParams::default()), dsp: Maximus::with_state(State::new_default(), 44100), seen: 0, latency: None }
+        Press {
+            params: Arc::new(PressParams::default()),
+            dsp: Maximus::with_state(State::new_default(), 44100),
+            seen: 0,
+            latency: None,
+        }
     }
 }
 
@@ -183,8 +206,11 @@ impl Plugin for Press {
     const EMAIL: &'static str = "";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
 
-    const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] =
-        &[AudioIOLayout { main_input_channels: NonZeroU32::new(2), main_output_channels: NonZeroU32::new(2), ..AudioIOLayout::const_default() }];
+    const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] = &[AudioIOLayout {
+        main_input_channels: NonZeroU32::new(2),
+        main_output_channels: NonZeroU32::new(2),
+        ..AudioIOLayout::const_default()
+    }];
     const SAMPLE_ACCURATE_AUTOMATION: bool = false;
 
     type SysExMessage = ();
@@ -199,8 +225,14 @@ impl Plugin for Press {
         Some(Box::new(editor::PressEditor::new(self.params.clone())))
     }
 
-    fn initialize(&mut self, _layout: &AudioIOLayout, config: &BufferConfig, ctx: &mut impl InitContext<Self>) -> bool {
-        self.dsp.set_rate(f64::from(config.sample_rate.round().max(1.0)));
+    fn initialize(
+        &mut self,
+        _layout: &AudioIOLayout,
+        config: &BufferConfig,
+        ctx: &mut impl InitContext<Self>,
+    ) -> bool {
+        self.dsp
+            .set_rate(f64::from(config.sample_rate.round().max(1.0)));
         // nih-plug initializes the plugin again after the host loads a state: the editor reads it again too.
         self.params.state_version.fetch_add(1, Ordering::AcqRel);
         self.seen = 0;
@@ -214,7 +246,12 @@ impl Plugin for Press {
         self.dsp.flush();
     }
 
-    fn process(&mut self, buffer: &mut Buffer, _aux: &mut AuxiliaryBuffers, ctx: &mut impl ProcessContext<Self>) -> ProcessStatus {
+    fn process(
+        &mut self,
+        buffer: &mut Buffer,
+        _aux: &mut AuxiliaryBuffers,
+        ctx: &mut impl ProcessContext<Self>,
+    ) -> ProcessStatus {
         self.pick_up_state();
         self.pick_up_edits();
         self.report_latency(|d| ctx.set_latency_samples(d));
@@ -238,12 +275,18 @@ impl ClapPlugin for Press {
     const CLAP_DESCRIPTION: Option<&'static str> = Some("Lemon Studio's multiband maximiser");
     const CLAP_MANUAL_URL: Option<&'static str> = None;
     const CLAP_SUPPORT_URL: Option<&'static str> = None;
-    const CLAP_FEATURES: &'static [ClapFeature] = &[ClapFeature::AudioEffect, ClapFeature::Compressor, ClapFeature::Limiter, ClapFeature::Stereo];
+    const CLAP_FEATURES: &'static [ClapFeature] = &[
+        ClapFeature::AudioEffect,
+        ClapFeature::Compressor,
+        ClapFeature::Limiter,
+        ClapFeature::Stereo,
+    ];
 }
 
 impl Vst3Plugin for Press {
     const VST3_CLASS_ID: [u8; 16] = *b"LemonStudioPress";
-    const VST3_SUBCATEGORIES: &'static [Vst3SubCategory] = &[Vst3SubCategory::Fx, Vst3SubCategory::Dynamics];
+    const VST3_SUBCATEGORIES: &'static [Vst3SubCategory] =
+        &[Vst3SubCategory::Fx, Vst3SubCategory::Dynamics];
 }
 
 // Built as a plugin module: the C entry points hosts look for. Linked into Lemon Studio (`linked` feature): only the
@@ -257,7 +300,7 @@ os_plugkit::linked_clap_entry!(Press);
 #[cfg(test)]
 mod tests {
     use super::*;
-    use os_engine::effects::maximus::state::{band, B_POST, MASTER};
+    use os_engine::effects::maximus::state::{B_POST, MASTER, band};
 
     #[test]
     fn plugin_states_carry_the_maximus_state() {
@@ -283,7 +326,10 @@ mod tests {
         assert_eq!(p.dsp.state(), &st);
         assert_eq!(state_of(&p.params.state.read().unwrap().0), st);
         p.params.set_state(State::new_default().to_bytes());
-        assert!(!p.params.edited(v, st), "an edit of a replaced state is refused");
+        assert!(
+            !p.params.edited(v, st),
+            "an edit of a replaced state is refused"
+        );
         p.pick_up_state();
         assert_eq!(p.dsp.state(), &State::new_default());
     }
@@ -292,7 +338,8 @@ mod tests {
     /// plugin's saved state with a Maximus state that reads; Default is the starting state.
     #[test]
     fn factory_presets_hold_readable_states() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/os-session/factory-presets/Press");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../crates/os-session/factory-presets/Press");
         let (mut n, mut walk) = (0, vec![root.clone()]);
         while let Some(d) = walk.pop() {
             for e in std::fs::read_dir(&d).unwrap() {
@@ -306,8 +353,13 @@ mod tests {
                 let mut part = b.splitn(3, |&c| c == b'\n');
                 assert_eq!(part.next(), Some(&b"OSPRESET 1"[..]), "{p:?}");
                 let head = std::str::from_utf8(part.next().unwrap()).unwrap();
-                assert!(head.starts_with("plugin=Press\tid=clap:org.openstudio.press\t") && !head.contains("body="), "{p:?}");
-                let fl = fl_from_plugin_state(part.next().unwrap()).unwrap_or_else(|| panic!("{p:?}"));
+                assert!(
+                    head.starts_with("plugin=Press\tid=clap:org.openstudio.press\t")
+                        && !head.contains("body="),
+                    "{p:?}"
+                );
+                let fl =
+                    fl_from_plugin_state(part.next().unwrap()).unwrap_or_else(|| panic!("{p:?}"));
                 let st = State::from_bytes(&fl).unwrap_or_else(|| panic!("{p:?}"));
                 if p == root.join("Default.ospreset") {
                     assert_eq!(st, State::new_default());

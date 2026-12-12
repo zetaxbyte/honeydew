@@ -12,8 +12,8 @@
 use os_engine::effects::maximus::state::*;
 use os_engine::effects::maximus::{crossover_hz, map};
 use os_theme::design::lemon as brand;
-use os_ui::kit::lemon::{self, plug};
 use os_ui::kit::State as Look;
+use os_ui::kit::lemon::{self, plug};
 use os_ui::{Canvas, Color, Font, Rect};
 
 use crate::ctl;
@@ -35,7 +35,12 @@ const LABEL: Font = Font::new(10);
 const SMALL: Font = Font::new(9);
 
 /// The bands' colours (FL's, measured from its band tabs): LOW, MID, HIGH, MASTER.
-pub const BAND_COLORS: [Color; BANDS] = [Color::rgb(0xbf5b56), Color::rgb(0xc09354), Color::rgb(0xb8c354), Color::rgb(0x80c354)];
+pub const BAND_COLORS: [Color; BANDS] = [
+    Color::rgb(0xbf5b56),
+    Color::rgb(0xc09354),
+    Color::rgb(0xb8c354),
+    Color::rgb(0x80c354),
+];
 pub const BAND_NAMES: [&str; BANDS] = ["LOW", "MID", "HIGH", "MASTER"];
 
 /// The layout's grid: every card 6 px from the editor's edges and from its neighbours.
@@ -105,12 +110,21 @@ pub const TOOL_NAMES: [&str; 2] = ["Freeze editing / hide points", "Snap to grid
 const TOOL_LABELS: [&str; 2] = ["FRZ", "SNP"];
 /// The display's switches (level, gain envelope, every band's gain envelope) and its MONITOR / BANDS tabs.
 pub const SHOW_X: [f32; 3] = [224.0, 268.0, 312.0];
-pub const SHOW_NAMES: [&str; 3] = ["Show band level", "Show band gain envelope", "Show all gain envelopes"];
+pub const SHOW_NAMES: [&str; 3] = [
+    "Show band level",
+    "Show band gain envelope",
+    "Show all gain envelopes",
+];
 const SHOW_LABELS: [&str; 3] = ["LEVEL", "GAIN", "ALL"];
 pub fn display_tab(i: usize) -> Rect {
     let r = DISPLAY_BAR;
     let w = 62.0;
-    Rect::new(r.right() - 4.0 - w * (2 - i) as f32, r.y + 3.0, w - 1.0, r.h - 6.0)
+    Rect::new(
+        r.right() - 4.0 - w * (2 - i) as f32,
+        r.y + 3.0,
+        w - 1.0,
+        r.h - 6.0,
+    )
 }
 pub const DISPLAY_NAMES: [&str; 2] = ["MONITOR", "BANDS"];
 
@@ -173,7 +187,14 @@ pub struct ViewState {
 
 impl Default for ViewState {
     fn default() -> Self {
-        ViewState { mouse: None, pressed: None, display: 0, show: [true, true, false], tools: [false; 2], info: false }
+        ViewState {
+            mouse: None,
+            pressed: None,
+            display: 0,
+            show: [true, true, false],
+            tools: [false; 2],
+            info: false,
+        }
     }
 }
 
@@ -197,25 +218,41 @@ impl Ui<'_> {
         self.hits.push(Hit { r, t });
     }
     fn hot(&self, r: Rect, t: &Target) -> bool {
-        self.st.pressed.as_ref() == Some(t) || (self.st.pressed.is_none() && self.st.mouse.is_some_and(|(x, y)| r.contains(x, y)))
+        self.st.pressed.as_ref() == Some(t)
+            || (self.st.pressed.is_none() && self.st.mouse.is_some_and(|(x, y)| r.contains(x, y)))
     }
     fn state(&self, r: Rect, t: &Target) -> Look {
-        Look { hover: self.hot(r, t), pressed: self.st.pressed.as_ref() == Some(t), on: false, disabled: false }
+        Look {
+            hover: self.hot(r, t),
+            pressed: self.st.pressed.as_ref() == Some(t),
+            on: false,
+            disabled: false,
+        }
     }
     fn label(&mut self, f: Font, cx: f32, cy: f32, col: Color, s: &str) {
-        self.c.text_center(f, Rect::new(cx - 60.0, cy - 8.0, 120.0, 16.0), col, s);
+        self.c
+            .text_center(f, Rect::new(cx - 60.0, cy - 8.0, 120.0, 16.0), col, s);
     }
     fn shown(&self) -> usize {
         self.m.st.shown().min(BANDS - 1)
     }
     fn latest(&self) -> [[f32; 2]; BANDS] {
-        self.m.history.last().copied().unwrap_or([[0.0, 1.0]; BANDS])
+        self.m
+            .history
+            .last()
+            .copied()
+            .unwrap_or([[0.0, 1.0]; BANDS])
     }
 }
 
 /// Paints the editor. `hint` (not hosted: the host shows it otherwise) is drawn over the display's top.
 pub fn paint(c: &mut Canvas, m: &Model, st: &ViewState, hint: &str) -> Vec<Hit> {
-    let mut ui = Ui { c, m, st, hits: Vec::new() };
+    let mut ui = Ui {
+        c,
+        m,
+        st,
+        hits: Vec::new(),
+    };
     ui.c.begin_frame(None);
     ui.c.clear(BG);
     if st.info {
@@ -244,7 +281,10 @@ fn panel(ui: &mut Ui, r: Rect) {
 /// A card with its title centred in a header band and a line under the band.
 fn titled(ui: &mut Ui, r: Rect, title: &str, ink: Color) {
     panel(ui, r);
-    ui.c.fill_rect(Rect::new(r.x + 1.0, r.y + BAND, r.w - 2.0, 1.0), plug::PANEL_LINE);
+    ui.c.fill_rect(
+        Rect::new(r.x + 1.0, r.y + BAND, r.w - 2.0, 1.0),
+        plug::PANEL_LINE,
+    );
     ui.label(SMALL.bold(), r.cx(), r.y + BAND / 2.0, ink, title);
 }
 
@@ -258,7 +298,15 @@ fn emblem(ui: &mut Ui, x: f32, cy: f32, centred: bool, f: Font, s: f32) -> Rect 
     let x = if centred { (x - w / 2.0).round() } else { x };
     let lh = ui.c.line_height(f);
     lemon::lemon_mark(ui.c, x + wl / 2.0, cy, s, brand::MAIN);
-    lemon::spaced(ui.c, f, x + wl + gap, (cy - lh / 2.0).round(), plug::WORDMARK, "PRESS", 3.0);
+    lemon::spaced(
+        ui.c,
+        f,
+        x + wl + gap,
+        (cy - lh / 2.0).round(),
+        plug::WORDMARK,
+        "PRESS",
+        3.0,
+    );
     Rect::new(x, cy - lh / 2.0, w, lh)
 }
 
@@ -272,7 +320,17 @@ fn knob(ui: &mut Ui, k: usize, cx: f32, cy: f32, label: &str, cap_y: f32) {
     let v = ctl::shown(ui.m.st, k);
     // The low cut's "off" sits at the knob's start, greyed.
     let off = k == P_LOW_CUT && v < 0;
-    lemon::dial(ui.c, cx, cy, r, w, ctl::norm(k, v), ctl::bipolar(k), if off { OFF } else { ACCENT }, look);
+    lemon::dial(
+        ui.c,
+        cx,
+        cy,
+        r,
+        w,
+        ctl::norm(k, v),
+        ctl::bipolar(k),
+        if off { OFF } else { ACCENT },
+        look,
+    );
     ui.label(SMALL, cx, cap_y, DIM, label);
     ui.hit(hr, t);
 }
@@ -284,7 +342,13 @@ fn lamp(ui: &mut Ui, t: Target, on: bool, cx: f32, cy: f32, label: &str) {
     let st = ui.state(hr, &t);
     lemon::toggle(ui.c, cx, cy, on, st);
     let lh = ui.c.line_height(SMALL);
-    ui.c.text(SMALL, cx + 10.0, (cy - lh / 2.0).round(), if on { TEXT } else { DIM }, label);
+    ui.c.text(
+        SMALL,
+        cx + 10.0,
+        (cy - lh / 2.0).round(),
+        if on { TEXT } else { DIM },
+        label,
+    );
     ui.hit(hr, t);
 }
 
@@ -300,13 +364,24 @@ fn value_box(ui: &mut Ui, r: Rect, t: Target, text: &str) {
 /// Text centred in `r` with a pixel between its letters (the small fonts' digits touch at 1x otherwise).
 fn spaced_center(ui: &mut Ui, f: Font, r: Rect, col: Color, s: &str) {
     let (w, lh) = (lemon::spaced_width(ui.c, f, s, 1.0), ui.c.line_height(f));
-    lemon::spaced(ui.c, f, (r.cx() - w / 2.0).round(), (r.cy() - lh / 2.0).round(), col, s, 1.0);
+    lemon::spaced(
+        ui.c,
+        f,
+        (r.cx() - w / 2.0).round(),
+        (r.cy() - lh / 2.0).round(),
+        col,
+        s,
+        1.0,
+    );
 }
 
 /// A display axis label with its left edge at `x`, top at `y`: a pixel between its letters, on a patch of the well so
 /// it reads over the data and the crossover's edges.
 fn axis_label(ui: &mut Ui, x: f32, y: f32, s: &str) {
-    let (w, lh) = (lemon::spaced_width(ui.c, SMALL, s, 1.0), ui.c.line_height(SMALL));
+    let (w, lh) = (
+        lemon::spaced_width(ui.c, SMALL, s, 1.0),
+        ui.c.line_height(SMALL),
+    );
     ui.c.fill_rrect(Rect::new(x - 2.0, y, w + 4.0, lh), 2.0, WELL);
     lemon::spaced(ui.c, SMALL, x, y, FAINT, s, 1.0);
 }
@@ -320,7 +395,13 @@ fn tab(ui: &mut Ui, r: Rect, t: Target, label: &str, sel: bool, ink: Option<Colo
     } else if hot {
         ui.c.fill_rrect(pill, 5.0, Color::rgb(0x333333));
     }
-    let col = if sel { ACCENT } else if hot { TEXT } else { ink.unwrap_or(DIM) };
+    let col = if sel {
+        ACCENT
+    } else if hot {
+        TEXT
+    } else {
+        ink.unwrap_or(DIM)
+    };
     ui.c.text_center(SMALL.bold(), r, col, label);
     ui.hit(r, t);
 }
@@ -341,7 +422,10 @@ fn options_arrow(ui: &mut Ui, bar: Rect, t: Target) {
     let r = Rect::new(bar.x + 5.0, cy - 8.0, 16.0, 16.0);
     let hot = ui.hot(r, &t);
     let x = r.cx();
-    ui.c.fill_polygon(&[(x - 4.5, cy - 2.0), (x + 4.5, cy - 2.0), (x, cy + 3.0)], if hot { TEXT } else { DIM });
+    ui.c.fill_polygon(
+        &[(x - 4.5, cy - 2.0), (x + 4.5, cy - 2.0), (x, cy + 3.0)],
+        if hot { TEXT } else { DIM },
+    );
     ui.hit(r, t);
 }
 
@@ -349,7 +433,14 @@ fn options_arrow(ui: &mut Ui, bar: Rect, t: Target) {
 // The header
 
 fn header(ui: &mut Ui) {
-    emblem(ui, LOGO.x + 3.0, HEADER_Y, false, Font::condensed(18, 0).bold(), 6.0);
+    emblem(
+        ui,
+        LOGO.x + 3.0,
+        HEADER_Y,
+        false,
+        Font::condensed(18, 0).bold(),
+        6.0,
+    );
     ui.hit(LOGO, Target::Logo);
     for (i, x) in HEADER_X.into_iter().enumerate() {
         let (y, rad) = (HEADER_Y, 11.0);
@@ -365,7 +456,9 @@ fn header(ui: &mut Ui) {
                 ui.c.fill_rect(Rect::new(x - 4.5, y + 4.5, 9.0, 1.5), ink);
             }
             1 => ui.c.text_center(Font::new(8).bold(), r, ink, "A/B"),
-            2 => ui.c.fill_polygon(&[(x - 4.5, y - 2.0), (x + 4.5, y - 2.0), (x, y + 3.0)], ink),
+            2 => {
+                ui.c.fill_polygon(&[(x - 4.5, y - 2.0), (x + 4.5, y - 2.0), (x, y + 3.0)], ink)
+            }
             _ => ui.c.text_center(Font::new(13).bold(), r, ink, "?"),
         }
         ui.hit(r, t);
@@ -412,9 +505,13 @@ const GRID_DB: [f64; 8] = [-18.0, -12.0, -9.0, -6.0, -3.0, 3.0, 6.0, 9.0];
 /// Point `i` of the map and the tension handle of the segment ending on it (place, level).
 pub fn map_points(m: &Map) -> (Vec<(f64, f64)>, Vec<(f64, f64)>) {
     let pts = m.places();
-    let mids: Vec<f64> = (1..pts.len()).map(|i| (pts[i - 1].0 + pts[i].0) / 2.0).collect();
+    let mids: Vec<f64> = (1..pts.len())
+        .map(|i| (pts[i - 1].0 + pts[i].0) / 2.0)
+        .collect();
     let lv = map::levels(m, &mids);
-    let handles = std::iter::once((0.0, 0.0)).chain(mids.into_iter().zip(lv)).collect();
+    let handles = std::iter::once((0.0, 0.0))
+        .chain(mids.into_iter().zip(lv))
+        .collect();
     (pts, handles)
 }
 
@@ -440,7 +537,11 @@ fn curve_view(ui: &mut Ui) {
     // The map, sampled every pixel.
     let n = inner.w.round().max(1.0) as usize;
     let xs: Vec<f64> = (0..=n).map(|i| i as f64 / n as f64).collect();
-    let line: Vec<(f32, f32)> = xs.iter().zip(map::levels(&m, &xs)).map(|(&x, y)| (place_to_x(x), level_to_y(y))).collect();
+    let line: Vec<(f32, f32)> = xs
+        .iter()
+        .zip(map::levels(&m, &xs))
+        .map(|(&x, y)| (place_to_x(x), level_to_y(y)))
+        .collect();
     let mut area = line.clone();
     area.push((inner.right(), inner.bottom()));
     area.push((inner.x, inner.bottom()));
@@ -449,9 +550,15 @@ fn curve_view(ui: &mut Ui) {
     // The band's level now: where it enters the map and what comes out.
     let [v, g] = ui.latest()[b];
     if v > 1e-4 {
-        let (px, py) = (edit::level_to_scale(f64::from(v)), edit::level_to_scale(f64::from(v * g)));
+        let (px, py) = (
+            edit::level_to_scale(f64::from(v)),
+            edit::level_to_scale(f64::from(v * g)),
+        );
         let (x, y) = (place_to_x(px).round(), level_to_y(py).round());
-        ui.c.fill_rect(Rect::new(x, y, 1.0, inner.bottom() - y), brand::HIGHLIGHT.with_alpha(120));
+        ui.c.fill_rect(
+            Rect::new(x, y, 1.0, inner.bottom() - y),
+            brand::HIGHLIGHT.with_alpha(120),
+        );
         ui.c.fill_circle(x, y, 2.5, brand::HIGHLIGHT);
     }
     ui.hit(r, Target::CurveArea);
@@ -517,8 +624,10 @@ pub fn x_to_hz(x: f32) -> f32 {
 /// The crossover's edges as the sound has them: (low, high) in Hz, none for a band not split off; swapped when the
 /// low one is above the high one.
 pub fn edges_hz(st: &State) -> (Option<f32>, Option<f32>) {
-    let lo = (st.params[band(LOW, B_MODE)] != MODE_OFF).then(|| crossover_hz(st.params[P_LOW_FREQ]));
-    let hi = (st.params[band(HIGH, B_MODE)] != MODE_OFF).then(|| crossover_hz(st.params[P_HIGH_FREQ]));
+    let lo =
+        (st.params[band(LOW, B_MODE)] != MODE_OFF).then(|| crossover_hz(st.params[P_LOW_FREQ]));
+    let hi =
+        (st.params[band(HIGH, B_MODE)] != MODE_OFF).then(|| crossover_hz(st.params[P_HIGH_FREQ]));
     match (lo, hi) {
         (Some(a), Some(b)) if a > b => (Some(b), Some(a)),
         e => e,
@@ -531,7 +640,10 @@ fn display(ui: &mut Ui, hint: &str) {
     let inner = display_inner();
     for db in DISPLAY_GRID {
         let y = db_y(db).round();
-        ui.c.fill_rect(Rect::new(r.x + 1.0, y, r.w - 2.0, 1.0), if db == 0.0 { plug::TICK } else { plug::GRID });
+        ui.c.fill_rect(
+            Rect::new(r.x + 1.0, y, r.w - 2.0, 1.0),
+            if db == 0.0 { plug::TICK } else { plug::GRID },
+        );
     }
     ui.c.push_clip(r.inset(1.0));
     if ui.st.display == 0 {
@@ -544,11 +656,20 @@ fn display(ui: &mut Ui, hint: &str) {
     for db in DISPLAY_GRID {
         let s = format!("{db}");
         let w = lemon::spaced_width(ui.c, SMALL, &s, 1.0);
-        axis_label(ui, (r.right() - 5.0 - w).round(), db_y(db).round() - 11.0, &s);
+        axis_label(
+            ui,
+            (r.right() - 5.0 - w).round(),
+            db_y(db).round() - 11.0,
+            &s,
+        );
     }
     if !hint.is_empty() {
         let (left, right) = hint.split_once('\t').unwrap_or((hint, ""));
-        let text = if right.is_empty() { left.to_string() } else { format!("{left}  {right}") };
+        let text = if right.is_empty() {
+            left.to_string()
+        } else {
+            format!("{left}  {right}")
+        };
         let w = ui.c.text_width(LABEL, &text).min(r.w - 16.0);
         ui.c.fill_rrect(Rect::new(r.x + 4.0, r.y + 4.0, w + 10.0, 17.0), 4.0, WELL);
         ui.c.text_clip(LABEL, r.x + 9.0, r.y + 6.0, r.w - 18.0, ACCENT, &text);
@@ -565,17 +686,27 @@ fn monitor(ui: &mut Ui, r: Rect) {
     let x_of = |i: usize| r.right() - (n - 1 - i) as f32 * step;
     let first = n.saturating_sub((r.w / step) as usize + 2);
     if ui.st.show[0] && n > 1 {
-        let mut area: Vec<(f32, f32)> = (first..n).map(|i| (x_of(i), db_y(to_db(h[i][b][0])))).collect();
+        let mut area: Vec<(f32, f32)> = (first..n)
+            .map(|i| (x_of(i), db_y(to_db(h[i][b][0]))))
+            .collect();
         area.push((x_of(n - 1), r.bottom()));
         area.push((x_of(first), r.bottom()));
         ui.c.fill_polygon(&area, BAND_COLORS[b].with_alpha(70));
     }
-    let gains: Vec<usize> = if ui.st.show[2] { (0..BANDS).collect() } else if ui.st.show[1] { vec![b] } else { vec![] };
+    let gains: Vec<usize> = if ui.st.show[2] {
+        (0..BANDS).collect()
+    } else if ui.st.show[1] {
+        vec![b]
+    } else {
+        vec![]
+    };
     for g in gains {
         if n < 2 {
             break;
         }
-        let line: Vec<(f32, f32)> = (first..n).map(|i| (x_of(i), db_y(to_db(h[i][g][1])))).collect();
+        let line: Vec<(f32, f32)> = (first..n)
+            .map(|i| (x_of(i), db_y(to_db(h[i][g][1]))))
+            .collect();
         ui.c.polyline(&line, if g == b { 1.5 } else { 1.0 }, BAND_COLORS[g]);
     }
     ui.hit(DISPLAY, Target::DisplayArea);
@@ -583,13 +714,30 @@ fn monitor(ui: &mut Ui, r: Rect) {
 
 /// The bands: LOW, MID and HIGH over the frequency axis, each with its gain now, the crossover edges to drag.
 fn bands_view(ui: &mut Ui, r: Rect) {
-    const AXIS: [(f32, &str); 8] = [(50.0, "50"), (100.0, "100"), (200.0, "200"), (500.0, "500"), (1000.0, "1k"), (2000.0, "2k"), (5000.0, "5k"), (10000.0, "10k")];
+    const AXIS: [(f32, &str); 8] = [
+        (50.0, "50"),
+        (100.0, "100"),
+        (200.0, "200"),
+        (500.0, "500"),
+        (1000.0, "1k"),
+        (2000.0, "2k"),
+        (5000.0, "5k"),
+        (10000.0, "10k"),
+    ];
     for (f, _) in AXIS {
         let x = hz_to_x(f).round();
-        ui.c.fill_rect(Rect::new(x, DISPLAY.y + 1.0, 1.0, DISPLAY.h - 2.0), plug::GRID);
+        ui.c.fill_rect(
+            Rect::new(x, DISPLAY.y + 1.0, 1.0, DISPLAY.h - 2.0),
+            plug::GRID,
+        );
     }
     let (lo, hi) = edges_hz(ui.m.st);
-    let xs = [r.x, lo.map_or(r.x, hz_to_x), hi.map_or(r.right(), hz_to_x), r.right()];
+    let xs = [
+        r.x,
+        lo.map_or(r.x, hz_to_x),
+        hi.map_or(r.right(), hz_to_x),
+        r.right(),
+    ];
     let latest = ui.latest();
     let shown = ui.shown();
     for b in 0..3 {
@@ -599,7 +747,13 @@ fn bands_view(ui: &mut Ui, r: Rect) {
         }
         let band_r = edges(x0, x1, DISPLAY.y + 1.0, DISPLAY.bottom() - 1.0);
         let mode = ui.m.st.params[band(b, B_MODE)];
-        let a = if mode == MODE_MUTED { 14 } else if b == shown { 60 } else { 34 };
+        let a = if mode == MODE_MUTED {
+            14
+        } else if b == shown {
+            60
+        } else {
+            34
+        };
         ui.c.fill_rect(band_r, BAND_COLORS[b].with_alpha(a));
         // The gain now: from 0 dB down.
         let gy = db_y(to_db(latest[b][1]));
@@ -607,7 +761,12 @@ fn bands_view(ui: &mut Ui, r: Rect) {
         if gy > y0 + 0.5 {
             ui.c.fill_rect(edges(x0, x1, y0, gy), BAND_COLORS[b].with_alpha(110));
         }
-        ui.c.text_center(SMALL.bold(), Rect::new(x0, r.y + 2.0, x1 - x0, 12.0), BAND_COLORS[b], BAND_NAMES[b]);
+        ui.c.text_center(
+            SMALL.bold(),
+            Rect::new(x0, r.y + 2.0, x1 - x0, 12.0),
+            BAND_COLORS[b],
+            BAND_NAMES[b],
+        );
         ui.hit(band_r, Target::Region(b));
     }
     for (i, e) in [lo, hi].into_iter().enumerate() {
@@ -616,7 +775,10 @@ fn bands_view(ui: &mut Ui, r: Rect) {
         let t = Target::Edge(i);
         let hr = edges(x - 4.0, x + 5.0, DISPLAY.y, DISPLAY.bottom());
         let hot = ui.hot(hr, &t);
-        ui.c.fill_rect(Rect::new(x, DISPLAY.y + 1.0, 1.0, DISPLAY.h - 2.0), if hot { TEXT } else { DIM });
+        ui.c.fill_rect(
+            Rect::new(x, DISPLAY.y + 1.0, 1.0, DISPLAY.h - 2.0),
+            if hot { TEXT } else { DIM },
+        );
         ui.hit(hr, t);
     }
     // The frequencies over the regions and the edges (an edge at 200 Hz runs just left of "200").
@@ -633,15 +795,38 @@ fn bars(ui: &mut Ui) {
     options_arrow(ui, CURVE_BAR, Target::CurveOptions);
     let cy = CURVE_BAR.cy().round();
     for (k, x) in TOOL_X.into_iter().enumerate() {
-        tool_button(ui, x, cy, 24.0, Target::Tool(k), ui.st.tools[k], TOOL_LABELS[k]);
+        tool_button(
+            ui,
+            x,
+            cy,
+            24.0,
+            Target::Tool(k),
+            ui.st.tools[k],
+            TOOL_LABELS[k],
+        );
     }
     panel(ui, DISPLAY_BAR);
     let cy = DISPLAY_BAR.cy().round();
     for (k, x) in SHOW_X.into_iter().enumerate() {
-        tool_button(ui, x, cy, 38.0, Target::Show(k), ui.st.show[k], SHOW_LABELS[k]);
+        tool_button(
+            ui,
+            x,
+            cy,
+            38.0,
+            Target::Show(k),
+            ui.st.show[k],
+            SHOW_LABELS[k],
+        );
     }
     for (i, l) in DISPLAY_NAMES.into_iter().enumerate() {
-        tab(ui, display_tab(i), Target::DisplayTab(i), l, ui.st.display == i, None);
+        tab(
+            ui,
+            display_tab(i),
+            Target::DisplayTab(i),
+            l,
+            ui.st.display == i,
+            None,
+        );
     }
 }
 
@@ -655,13 +840,31 @@ fn band_tabs(ui: &mut Ui) {
         let r = band_tab(b);
         let mode = ui.m.st.params[band(b, B_MODE)];
         let silent = mode == MODE_MUTED || (mode == MODE_OFF && b != MID && b != MASTER);
-        tab(ui, r, Target::BandTab(b), BAND_NAMES[b], shown == b, silent.then_some(OFF));
-        ui.c.fill_rrect(Rect::new(r.x + 4.0, r.y + 6.0, 3.0, r.h - 12.0), 1.5, BAND_COLORS[b].with_alpha(if silent { 90 } else { 255 }));
+        tab(
+            ui,
+            r,
+            Target::BandTab(b),
+            BAND_NAMES[b],
+            shown == b,
+            silent.then_some(OFF),
+        );
+        ui.c.fill_rrect(
+            Rect::new(r.x + 4.0, r.y + 6.0, 3.0, r.h - 12.0),
+            1.5,
+            BAND_COLORS[b].with_alpha(if silent { 90 } else { 255 }),
+        );
     }
     panel(ui, SOLO_CARD);
     let w = 14.0 + 3.0 + ui.c.text_width(SMALL, "SOLO");
     let solo = ui.m.st.solo();
-    lamp(ui, Target::Solo, solo, (SOLO_CARD.cx() - w / 2.0 + 7.0).round(), SOLO_CARD.cy().round(), "SOLO");
+    lamp(
+        ui,
+        Target::Solo,
+        solo,
+        (SOLO_CARD.cx() - w / 2.0 + 7.0).round(),
+        SOLO_CARD.cy().round(),
+        "SOLO",
+    );
 }
 
 fn band_card(ui: &mut Ui) {
@@ -730,10 +933,27 @@ fn xover_card(ui: &mut Ui) {
 
 fn info(ui: &mut Ui) {
     let (w, h) = ui.c.size();
-    let mid = emblem(ui, w / 2.0, h / 2.0 - 45.0, true, Font::condensed(32, 0).bold(), 9.0);
+    let mid = emblem(
+        ui,
+        w / 2.0,
+        h / 2.0 - 45.0,
+        true,
+        Font::condensed(32, 0).bold(),
+        9.0,
+    );
     let v = format!("Version {}", ui.m.version);
     ui.c.text_center(LABEL, Rect::new(0.0, mid.bottom() + 8.0, w, 16.0), DIM, &v);
-    ui.c.text_center(LABEL, Rect::new(0.0, mid.bottom() + 26.0, w, 16.0), DIM, "Lemon Studio's multiband maximiser");
-    ui.c.text_center(SMALL, Rect::new(0.0, h - 30.0, w, 16.0), FAINT, "Click to return");
+    ui.c.text_center(
+        LABEL,
+        Rect::new(0.0, mid.bottom() + 26.0, w, 16.0),
+        DIM,
+        "Lemon Studio's multiband maximiser",
+    );
+    ui.c.text_center(
+        SMALL,
+        Rect::new(0.0, h - 30.0, w, 16.0),
+        FAINT,
+        "Click to return",
+    );
     ui.hit(Rect::new(0.0, 0.0, w, h), Target::Cover);
 }

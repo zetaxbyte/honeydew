@@ -10,11 +10,11 @@
 //!
 // spec: plugins/lemon-pulp-filter.md §2, ui/lemon-design.md §11.1
 
-use os_engine::effects::love_philter::state::*;
 use os_dsp::curve::{Curve, MAP, SYNCED};
+use os_engine::effects::love_philter::state::*;
 use os_theme::design::lemon as brand;
 use os_ui::kit::lemon::{self, plug};
-use os_ui::kit::{eq as keq, State as Look};
+use os_ui::kit::{State as Look, eq as keq};
 use os_ui::{Canvas, Color, Font, Rect};
 
 use crate::ctl;
@@ -62,7 +62,12 @@ pub fn filter_tab(f: usize) -> Rect {
 }
 
 /// The filter's panels: IN, FILTER, WS, OUT, under the header band.
-pub const PANELS: [(f32, f32, &str); 4] = [(LEFT.0, 52.0, "IN"), (58.0, 294.0, "FILTER"), (300.0, 372.0, "WS"), (378.0, LEFT.1, "OUT")];
+pub const PANELS: [(f32, f32, &str); 4] = [
+    (LEFT.0, 52.0, "IN"),
+    (58.0, 294.0, "FILTER"),
+    (300.0, 372.0, "WS"),
+    (378.0, LEFT.1, "OUT"),
+];
 const PANEL_TOP: f32 = HEAD.1 + GAP;
 const PANEL_BOTTOM: f32 = 194.0;
 /// The panels' rows: the upper knobs and the lower ones with their captions, the sliders' track.
@@ -74,7 +79,9 @@ const TYPE_WELL: Rect = edges(68.0, 220.0, 78.0, 130.0);
 
 /// The type box and its labels by type.
 pub const TYPE_BOX: Rect = edges(75.0, 102.0, 94.0, 114.0);
-pub const TYPE_LABELS: [&str; TYPES as usize] = ["SVF", "LP", "HP", "LP2", "BP", "BS", "HP2", "AP", "LS", "PK", "HS", "LP3"];
+pub const TYPE_LABELS: [&str; TYPES as usize] = [
+    "SVF", "LP", "HP", "LP2", "BP", "BS", "HP2", "AP", "LS", "PK", "HS", "LP3",
+];
 pub const TYPE_NAMES: [&str; TYPES as usize] = [
     "Chocolate (state variable)",
     "Lime low pass",
@@ -101,7 +108,9 @@ pub const ORDERS: [(i32, f32, f32, &str); 6] = [
 
 /// The target tabs (the curve view's): PAN .. HIGH, the waveshaper's curve, WMIX.
 pub const TARGET_TABS: Rect = edges(LEFT.0, LEFT.1, PANEL_BOTTOM + GAP, 216.0);
-pub const TARGET_LABELS: [&str; 9] = ["PAN", "VOL", "CUT", "RES", "LOW", "BAND", "HIGH", "WS", "WMIX"];
+pub const TARGET_LABELS: [&str; 9] = [
+    "PAN", "VOL", "CUT", "RES", "LOW", "BAND", "HIGH", "WS", "WMIX",
+];
 /// The waveshaper curve's tab.
 pub const TAB_WS: usize = 7;
 /// The part tabs: the pattern spinner, then PAT, LFO, MOD X, MOD Y, IEF.
@@ -120,7 +129,12 @@ pub const TOOLBAR: Rect = edges(164.0 + GAP, LEFT.1, 358.0 + GAP, H as f32 - GAP
 const BAR_ROW: (f32, f32) = (377.0, H as f32 - GAP - FOOT);
 /// The tool buttons, from the toolbar's right margin leftwards.
 pub const TOOL_X: [f32; 4] = [347.0, 374.0, 401.0, 428.0];
-pub const TOOL_NAMES: [&str; 4] = ["Freeze editing / hide points", "Step editing", "Snap to grid", "Slide succeeding points / regions"];
+pub const TOOL_NAMES: [&str; 4] = [
+    "Freeze editing / hide points",
+    "Step editing",
+    "Snap to grid",
+    "Slide succeeding points / regions",
+];
 const TOOL_LABELS: [&str; 4] = ["FRZ", "STP", "SNP", "SLD"];
 /// The bar's switch, the LFO's knobs between it and the tempo switch.
 const PART_ON_X: f32 = 21.0;
@@ -223,7 +237,16 @@ pub struct ViewState {
 impl Default for ViewState {
     /// FL opens on filter 1's VOL target, its pattern.
     fn default() -> Self {
-        ViewState { mouse: None, pressed: None, filter: 0, target: 1, part: 0, span: None, tools: [false; 4], info: false }
+        ViewState {
+            mouse: None,
+            pressed: None,
+            filter: 0,
+            target: 1,
+            part: 0,
+            span: None,
+            tools: [false; 4],
+            info: false,
+        }
     }
 }
 
@@ -247,13 +270,20 @@ impl Ui<'_> {
         self.hits.push(Hit { r, t });
     }
     fn hot(&self, r: Rect, t: &Target) -> bool {
-        self.st.pressed.as_ref() == Some(t) || (self.st.pressed.is_none() && self.st.mouse.is_some_and(|(x, y)| r.contains(x, y)))
+        self.st.pressed.as_ref() == Some(t)
+            || (self.st.pressed.is_none() && self.st.mouse.is_some_and(|(x, y)| r.contains(x, y)))
     }
     fn state(&self, r: Rect, t: &Target) -> Look {
-        Look { hover: self.hot(r, t), pressed: self.st.pressed.as_ref() == Some(t), on: false, disabled: false }
+        Look {
+            hover: self.hot(r, t),
+            pressed: self.st.pressed.as_ref() == Some(t),
+            on: false,
+            disabled: false,
+        }
     }
     fn label(&mut self, f: Font, cx: f32, cy: f32, col: Color, s: &str) {
-        self.c.text_center(f, Rect::new(cx - 60.0, cy - 8.0, 120.0, 16.0), col, s);
+        self.c
+            .text_center(f, Rect::new(cx - 60.0, cy - 8.0, 120.0, 16.0), col, s);
     }
     fn filter(&self) -> &Filter {
         &self.m.st.filters[self.st.filter.min(FILTERS - 1)]
@@ -262,7 +292,12 @@ impl Ui<'_> {
 
 /// Paints the editor. `hint` (not hosted: the host shows it otherwise) takes the description's place.
 pub fn paint(c: &mut Canvas, m: &Model, st: &ViewState, hint: &str) -> Vec<Hit> {
-    let mut ui = Ui { c, m, st, hits: Vec::new() };
+    let mut ui = Ui {
+        c,
+        m,
+        st,
+        hits: Vec::new(),
+    };
     ui.c.begin_frame(None);
     ui.c.clear(BG);
     if st.info {
@@ -286,7 +321,10 @@ fn panel(ui: &mut Ui, r: Rect) {
 /// A card with its title centred in a header band and a line under the band.
 fn titled(ui: &mut Ui, r: Rect, title: &str) {
     panel(ui, r);
-    ui.c.fill_rect(Rect::new(r.x + 1.0, r.y + BAND, r.w - 2.0, 1.0), plug::PANEL_LINE);
+    ui.c.fill_rect(
+        Rect::new(r.x + 1.0, r.y + BAND, r.w - 2.0, 1.0),
+        plug::PANEL_LINE,
+    );
     ui.label(SMALL.bold(), r.cx(), r.y + BAND / 2.0, DIM, title);
 }
 
@@ -312,7 +350,15 @@ fn emblem(ui: &mut Ui, x: f32, cy: f32, centred: bool, f: Font, s: f32) -> Rect 
     let x = if centred { (x - w / 2.0).round() } else { x };
     let lh = ui.c.line_height(f);
     lemon::lemon_mark(ui.c, x + wl / 2.0, cy, s, brand::MAIN);
-    lemon::spaced(ui.c, f, x + wl + gap, (cy - lh / 2.0).round(), plug::WORDMARK, "PULP FILTER", 3.0);
+    lemon::spaced(
+        ui.c,
+        f,
+        x + wl + gap,
+        (cy - lh / 2.0).round(),
+        plug::WORDMARK,
+        "PULP FILTER",
+        3.0,
+    );
     Rect::new(x, cy - lh / 2.0, w, lh)
 }
 
@@ -322,14 +368,37 @@ fn knob(ui: &mut Ui, k: Option<usize>, cx: f32, cy: f32, r: f32, label: &str, ca
     let hr = Rect::new(cx - r - 2.0, cy - r - 2.0, 2.0 * r + 4.0, 2.0 * r + 4.0);
     let w = (r * 0.2).clamp(1.8, 3.2);
     let Some(k) = k else {
-        lemon::dial(ui.c, cx, cy, r, w, 0.0, false, ACCENT, Look { disabled: true, ..Look::default() });
+        lemon::dial(
+            ui.c,
+            cx,
+            cy,
+            r,
+            w,
+            0.0,
+            false,
+            ACCENT,
+            Look {
+                disabled: true,
+                ..Look::default()
+            },
+        );
         ui.label(SMALL, cx, cap_y, OFF, label);
         return;
     };
     let t = Target::Knob(k);
     let look = Look::hover(ui.hot(hr, &t));
     let v = ctl::shown(ui.m.st, k);
-    lemon::dial(ui.c, cx, cy, r, w, ctl::norm(k, v), ctl::bipolar(k), ACCENT, look);
+    lemon::dial(
+        ui.c,
+        cx,
+        cy,
+        r,
+        w,
+        ctl::norm(k, v),
+        ctl::bipolar(k),
+        ACCENT,
+        look,
+    );
     if !label.is_empty() {
         ui.label(SMALL, cx, cap_y, DIM, label);
     }
@@ -340,7 +409,11 @@ fn knob(ui: &mut Ui, k: Option<usize>, cx: f32, cy: f32, r: f32, label: &str, ca
 fn slider(ui: &mut Ui, k: Option<usize>, x: f32, top: f32, bot: f32) {
     let hr = edges(x - 8.0, x + 8.0, top - 6.0, bot + 6.0);
     let Some(k) = k else {
-        keq::slot(ui.c, Rect::new(x - 3.0, top - 4.0, 6.0, bot - top + 8.0), Look::default());
+        keq::slot(
+            ui.c,
+            Rect::new(x - 3.0, top - 4.0, 6.0, bot - top + 8.0),
+            Look::default(),
+        );
         return;
     };
     let t = Target::Slider(k);
@@ -349,9 +422,17 @@ fn slider(ui: &mut Ui, k: Option<usize>, x: f32, top: f32, bot: f32) {
     let y = y_of(ctl::norm(k, ctl::shown(ui.m.st, k)));
     let (lo, _) = range(k);
     let zero = if lo < 0 { y_of(ctl::norm(k, 0)) } else { bot };
-    keq::slot(ui.c, Rect::new(x - 3.0, top - 4.0, 6.0, bot - top + 8.0), st);
+    keq::slot(
+        ui.c,
+        Rect::new(x - 3.0, top - 4.0, 6.0, bot - top + 8.0),
+        st,
+    );
     if (y - zero).abs() > 1.0 {
-        ui.c.fill_rrect(edges(x - 1.0, x + 1.0, y.min(zero), y.max(zero)), 1.0, ACCENT.with_alpha(170));
+        ui.c.fill_rrect(
+            edges(x - 1.0, x + 1.0, y.min(zero), y.max(zero)),
+            1.0,
+            ACCENT.with_alpha(170),
+        );
     }
     keq::handle(ui.c, x, y.round(), ACCENT, st);
     ui.hit(hr, t);
@@ -388,7 +469,13 @@ fn tab(ui: &mut Ui, r: Rect, t: Target, label: &str, sel: bool, used: bool) {
     } else if hot {
         ui.c.fill_rrect(pill, 5.0, Color::rgb(0x333333));
     }
-    let ink = if sel { ACCENT } else if hot { TEXT } else { DIM };
+    let ink = if sel {
+        ACCENT
+    } else if hot {
+        TEXT
+    } else {
+        DIM
+    };
     ui.c.text_center(SMALL.bold(), r, ink, label);
     if used {
         ui.c.fill_circle(r.x + 6.0, r.cy(), 1.8, ACCENT);
@@ -403,7 +490,11 @@ fn filter_row(ui: &mut Ui) {
     let solo = ui.m.st.solo();
     for f in 0..FILTERS {
         let fl = &ui.m.st.filters[f];
-        let (on, next, enabled) = (fl.enabled && solo.is_none_or(|s| s == f), fl.controls[C_NEXT] != 0 && f + 1 < FILTERS, fl.enabled);
+        let (on, next, enabled) = (
+            fl.enabled && solo.is_none_or(|s| s == f),
+            fl.controls[C_NEXT] != 0 && f + 1 < FILTERS,
+            fl.enabled,
+        );
         let (x, y) = (enable_x(f), ENABLE_Y);
         let t = Target::Enable(f);
         let hr = Rect::new(x - 7.0, y - 7.0, 14.0, 14.0);
@@ -416,7 +507,10 @@ fn filter_row(ui: &mut Ui) {
         // To the next filter: an arrow halfway to the next switch.
         if next {
             let ax = x + 15.0;
-            ui.c.fill_polygon(&[(ax - 2.5, y - 3.0), (ax + 2.5, y), (ax - 2.5, y + 3.0)], ACCENT);
+            ui.c.fill_polygon(
+                &[(ax - 2.5, y - 3.0), (ax + 2.5, y), (ax - 2.5, y + 3.0)],
+                ACCENT,
+            );
         }
         let r = filter_tab(f);
         let t = Target::FilterTab(f);
@@ -428,7 +522,15 @@ fn filter_row(ui: &mut Ui) {
             let st = Look::hover(hot);
             lemon::field(ui.c, r, st);
         }
-        let ink = if sel { brand::COLORED_DARK } else if !enabled { OFF } else if hot { TEXT } else { DIM };
+        let ink = if sel {
+            brand::COLORED_DARK
+        } else if !enabled {
+            OFF
+        } else if hot {
+            TEXT
+        } else {
+            DIM
+        };
         ui.c.text_center(Font::new(15).bold(), r, ink, &(f + 1).to_string());
         ui.hit(r, t);
     }
@@ -447,13 +549,24 @@ fn panels(ui: &mut Ui) {
     // FILTER: the alternate switch in the header, the type and the orders in their well, the knobs centred under it,
     // the type's own controls beside them.
     let fl = ui.filter().clone();
-    band_switch(ui, card((PANELS[1].0, PANELS[1].1)), Target::Switch(Sw::Alt), fl.alt, "ALT");
+    band_switch(
+        ui,
+        card((PANELS[1].0, PANELS[1].1)),
+        Target::Switch(Sw::Alt),
+        fl.alt,
+        "ALT",
+    );
     lemon::plug_well(ui.c, TYPE_WELL, 6.0);
     let t = Target::Type;
     let st = ui.state(TYPE_BOX, &t);
     lemon::field(ui.c, TYPE_BOX, st);
     let kind = fl.kind.clamp(0, TYPES - 1) as usize;
-    ui.c.text_center(LABEL.bold(), TYPE_BOX, if st.hover { TEXT } else { ACCENT }, TYPE_LABELS[kind]);
+    ui.c.text_center(
+        LABEL.bold(),
+        TYPE_BOX,
+        if st.hover { TEXT } else { ACCENT },
+        TYPE_LABELS[kind],
+    );
     ui.hit(TYPE_BOX, t);
     for (o, x, y, label) in ORDERS {
         lamp(ui, Target::Order(o), fl.order == o, x, y, label, None);
@@ -466,26 +579,50 @@ fn panels(ui: &mut Ui) {
     let side = ((TYPE_WELL.right() + PANELS[1].1) / 2.0).round();
     match fl.kind {
         CHOCOLATE => {
-            for (k, (n, l)) in [(C_LOW, "L"), (C_BAND, "B"), (C_HIGH, "H")].into_iter().enumerate() {
+            for (k, (n, l)) in [(C_LOW, "L"), (C_BAND, "B"), (C_HIGH, "H")]
+                .into_iter()
+                .enumerate()
+            {
                 let x = side - 22.0 + 22.0 * k as f32;
                 slider(ui, ctl(n), x, TRACK.0, TRACK.1);
                 ui.label(SMALL, x, LOWER.1, DIM, l);
             }
         }
-        LOW_SHELF | PEAKING | HIGH_SHELF => knob(ui, ctl(C_LOW), side, LOWER.0, 17.5, "GAIN", LOWER.1),
+        LOW_SHELF | PEAKING | HIGH_SHELF => {
+            knob(ui, ctl(C_LOW), side, LOWER.0, 17.5, "GAIN", LOWER.1)
+        }
         MANGO => knob(ui, ctl(C_LOW), side, LOWER.0, 17.5, "DRIVE", LOWER.1),
         _ => {}
     }
     // WS: the switch and the mode over each other on the left, the knobs on the right.
     let (sx, kx) = (cx(2) - 20.0, cx(2) + 14.0);
-    lamp(ui, Target::Switch(Sw::Ws), fl.ws, sx, UPPER.0 + 8.0, "ON", Some(UPPER.1));
+    lamp(
+        ui,
+        Target::Switch(Sw::Ws),
+        fl.ws,
+        sx,
+        UPPER.0 + 8.0,
+        "ON",
+        Some(UPPER.1),
+    );
     knob(ui, ctl(C_PRE), kx, UPPER.0, 17.5, "AMP", UPPER.1);
     let bip = fl.ws_bipolar != 0;
     let t = Target::Switch(Sw::WsBipolar);
     let hr = edges(sx - 12.0, sx + 12.0, LOWER.0 - 10.0, LOWER.1 + 6.0);
     let hot = ui.hot(hr, &t);
-    let ink = if hot { TEXT } else if bip { ACCENT } else { DIM };
-    ui.c.text_center(Font::new(15).bold(), Rect::new(sx - 10.0, LOWER.0 - 3.0, 20.0, 16.0), ink, if bip { "\u{b1}" } else { "+" });
+    let ink = if hot {
+        TEXT
+    } else if bip {
+        ACCENT
+    } else {
+        DIM
+    };
+    ui.c.text_center(
+        Font::new(15).bold(),
+        Rect::new(sx - 10.0, LOWER.0 - 3.0, 20.0, 16.0),
+        ink,
+        if bip { "\u{b1}" } else { "+" },
+    );
     ui.label(SMALL, sx, LOWER.1, DIM, "MODE");
     ui.hit(hr, t);
     knob(ui, ctl(C_WSMIX), kx, LOWER.0, 17.5, "MIX", LOWER.1);
@@ -494,7 +631,13 @@ fn panels(ui: &mut Ui) {
     knob(ui, ctl(C_PAN), kx, UPPER.0, 17.5, "PAN", UPPER.1);
     knob(ui, ctl(C_VOL), kx, LOWER.0, 17.5, "VOL", LOWER.1);
     slider(ui, ctl(C_NEXT), nx, TRACK.0, TRACK.1);
-    ui.label(SMALL, nx, LOWER.1, if ctl(C_NEXT).is_some() { DIM } else { OFF }, "NEXT");
+    ui.label(
+        SMALL,
+        nx,
+        LOWER.1,
+        if ctl(C_NEXT).is_some() { DIM } else { OFF },
+        "NEXT",
+    );
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -562,14 +705,26 @@ pub fn part_tab(i: usize) -> Rect {
 
 pub fn target_tab(i: usize) -> Rect {
     let w = TARGET_TABS.w / 9.0;
-    Rect::new((TARGET_TABS.x + w * i as f32).round(), TARGET_TABS.y, w.round() - 1.0, TARGET_TABS.h)
+    Rect::new(
+        (TARGET_TABS.x + w * i as f32).round(),
+        TARGET_TABS.y,
+        w.round() - 1.0,
+        TARGET_TABS.h,
+    )
 }
 
 fn curve_section(ui: &mut Ui) {
     let f = ui.st.filter.min(FILTERS - 1);
     for (i, label) in TARGET_LABELS.into_iter().enumerate() {
         let used = target_used(ui.m.st, f, i);
-        tab(ui, target_tab(i), Target::TargetTab(i), label, ui.st.target == i, used);
+        tab(
+            ui,
+            target_tab(i),
+            Target::TargetTab(i),
+            label,
+            ui.st.target == i,
+            used,
+        );
     }
     match shown(ui.st) {
         Shown::Part(t, p) => {
@@ -580,8 +735,21 @@ fn curve_section(ui: &mut Ui) {
             lemon::field(ui.c, r, st);
             let n = ui.m.st.globals[PATTERN].clamp(1, PATTERNS as i32);
             let lh = ui.c.line_height(LABEL);
-            ui.c.text_right(LABEL.bold(), r.right() - 13.0, (r.cy() - lh / 2.0).round(), TEXT, &n.to_string());
-            ui.c.fill_polygon(&[(r.right() - 10.0, r.cy() - 1.5), (r.right() - 4.0, r.cy() - 1.5), (r.right() - 7.0, r.cy() + 2.0)], DIM);
+            ui.c.text_right(
+                LABEL.bold(),
+                r.right() - 13.0,
+                (r.cy() - lh / 2.0).round(),
+                TEXT,
+                &n.to_string(),
+            );
+            ui.c.fill_polygon(
+                &[
+                    (r.right() - 10.0, r.cy() - 1.5),
+                    (r.right() - 4.0, r.cy() - 1.5),
+                    (r.right() - 7.0, r.cy() + 2.0),
+                ],
+                DIM,
+            );
             ui.hit(r, tg);
             for (i, label) in PART_LABELS.into_iter().enumerate() {
                 let used = part_used(ui.m.st, f, t, i);
@@ -615,7 +783,11 @@ pub fn curve_inner(r: Rect) -> Rect {
 
 /// The time the curve view spans: a map 0 .. 1, a pattern or LFO its length and a tenth more (at least one unit).
 pub fn curve_span(c: &Curve) -> f64 {
-    if c.kind == MAP { 1.0 } else { (edit::times(c).last().copied().unwrap_or(0.0) * 1.1).max(1.0) }
+    if c.kind == MAP {
+        1.0
+    } else {
+        (edit::times(c).last().copied().unwrap_or(0.0) * 1.1).max(1.0)
+    }
 }
 
 pub fn t_to_x(r: Rect, t: f64, span: f64) -> f32 {
@@ -640,22 +812,42 @@ pub fn y_to_level(r: Rect, y: f32) -> f32 {
 
 /// Where point `i` of `c` sits in the view `r`.
 pub fn point_xy(r: Rect, c: &Curve, i: usize, span: f64) -> (f32, f32) {
-    (t_to_x(r, edit::times(c)[i], span), level_to_y(r, c.points[i].level))
+    (
+        t_to_x(r, edit::times(c)[i], span),
+        level_to_y(r, c.points[i].level),
+    )
 }
 
 /// The curve view in `r`: a grid (a centre line for an additive target), the curve with the area from its neutral
 /// level tinted, its points, its tension handles, the loop markers, a map's input position.
-fn curve_view(ui: &mut Ui, r: Rect, c: &Curve, centred: bool, pos: Option<f32>, label: Option<&str>) {
+fn curve_view(
+    ui: &mut Ui,
+    r: Rect,
+    c: &Curve,
+    centred: bool,
+    pos: Option<f32>,
+    label: Option<&str>,
+) {
     lemon::plug_well(ui.c, r, 6.0);
     let map = c.kind == MAP;
     for k in 1..16 {
         let x = (r.x + r.w * k as f32 / 16.0).round();
-        ui.c.fill_rect(Rect::new(x, r.y + 1.0, 1.0, r.h - 2.0), if k % 4 == 0 { plug::TICK.with_alpha(110) } else { plug::GRID });
+        ui.c.fill_rect(
+            Rect::new(x, r.y + 1.0, 1.0, r.h - 2.0),
+            if k % 4 == 0 {
+                plug::TICK.with_alpha(110)
+            } else {
+                plug::GRID
+            },
+        );
     }
     for k in 1..4 {
         let y = (r.y + r.h * k as f32 / 4.0).round();
         let mid = k == 2 && centred;
-        ui.c.fill_rect(Rect::new(r.x + 1.0, y, r.w - 2.0, 1.0), if mid { plug::TICK } else { plug::GRID });
+        ui.c.fill_rect(
+            Rect::new(r.x + 1.0, y, r.w - 2.0, 1.0),
+            if mid { plug::TICK } else { plug::GRID },
+        );
     }
     let span = ui.st.span.unwrap_or_else(|| curve_span(c));
     let ts = edit::times(c);
@@ -669,7 +861,10 @@ fn curve_view(ui: &mut Ui, r: Rect, c: &Curve, centred: bool, pos: Option<f32>, 
         let steps = ((x1 - x0) / 2.0).ceil().clamp(1.0, 200.0) as usize;
         for s in 1..=steps {
             let x = s as f64 / steps as f64;
-            line.push((x0 + (x1 - x0) * x as f32, level_to_y(r, edit::segment_level(c, i, x))));
+            line.push((
+                x0 + (x1 - x0) * x as f32,
+                level_to_y(r, edit::segment_level(c, i, x)),
+            ));
         }
         line.push((x1, level_to_y(r, c.points[i].level)));
     }
@@ -689,7 +884,11 @@ fn curve_view(ui: &mut Ui, r: Rect, c: &Curve, centred: bool, pos: Option<f32>, 
     // it stays legible.
     if let Some(l) = label {
         let (w, lh) = (ui.c.text_width(SMALL, l), ui.c.line_height(SMALL));
-        ui.c.fill_rrect(Rect::new(r.x + 12.0, r.y + 4.0, w + 6.0, lh + 4.0), 3.0, WELL.with_alpha(220));
+        ui.c.fill_rrect(
+            Rect::new(r.x + 12.0, r.y + 4.0, w + 6.0, lh + 4.0),
+            3.0,
+            WELL.with_alpha(220),
+        );
         ui.c.text(SMALL, r.x + 15.0, r.y + 6.0, FAINT, l);
     }
     // The loop markers' tags: the sustain point (the loop's end) "S", as FL tags it, and the loop start "L"
@@ -705,7 +904,10 @@ fn curve_view(ui: &mut Ui, r: Rect, c: &Curve, centred: bool, pos: Option<f32>, 
     }
     if let Some(p) = pos {
         let x = (curve_inner(r).x + curve_inner(r).w * p.clamp(0.0, 1.0)).round();
-        ui.c.fill_rect(Rect::new(x, r.y + 1.0, 1.0, r.h - 2.0), brand::HIGHLIGHT.with_alpha(120));
+        ui.c.fill_rect(
+            Rect::new(x, r.y + 1.0, 1.0, r.h - 2.0),
+            brand::HIGHLIGHT.with_alpha(120),
+        );
     }
     ui.hit(r, Target::CurveArea);
     if ui.st.tools[0] {
@@ -716,7 +918,10 @@ fn curve_view(ui: &mut Ui, r: Rect, c: &Curve, centred: bool, pos: Option<f32>, 
             continue;
         }
         let (x0, x1) = (t_to_x(r, ts[i - 1], span), t_to_x(r, ts[i], span));
-        let (x, y) = ((x0 + x1) / 2.0, level_to_y(r, edit::segment_level(c, i, 0.5)));
+        let (x, y) = (
+            (x0 + x1) / 2.0,
+            level_to_y(r, edit::segment_level(c, i, 0.5)),
+        );
         let t = Target::Tension(i);
         let hr = Rect::new(x - 4.0, y - 4.0, 8.0, 8.0);
         let hot = ui.hot(hr, &t);
@@ -743,14 +948,34 @@ fn bar(ui: &mut Ui, f: usize, t: usize, p: usize, c: &Curve) {
         return;
     }
     let (y, cap) = BAR_ROW;
-    lamp(ui, Target::Switch(Sw::PartOn), c.enabled, PART_ON_X, y, "ON", Some(cap));
+    lamp(
+        ui,
+        Target::Switch(Sw::PartOn),
+        c.enabled,
+        PART_ON_X,
+        y,
+        "ON",
+        Some(cap),
+    );
     if p == 1 {
-        for (i, (x, l)) in LFO_KNOB_X.into_iter().zip(["SPD", "TNS", "SKW", "PW"]).enumerate() {
+        for (i, (x, l)) in LFO_KNOB_X
+            .into_iter()
+            .zip(["SPD", "TNS", "SKW", "PW"])
+            .enumerate()
+        {
             knob(ui, Some(lfo_index(f, t, i)), x, y, 8.0, l, cap);
         }
     }
     let synced = c.flags & SYNCED != 0;
-    lamp(ui, Target::Switch(Sw::Tempo), synced, TEMPO_X, y, "TEMPO", Some(cap));
+    lamp(
+        ui,
+        Target::Switch(Sw::Tempo),
+        synced,
+        TEMPO_X,
+        y,
+        "TEMPO",
+        Some(cap),
+    );
 }
 
 fn tools(ui: &mut Ui) {
@@ -760,7 +985,10 @@ fn tools(ui: &mut Ui) {
     let t = Target::CurveOptions;
     let hot = ui.hot(r, &t);
     let x = r.cx();
-    ui.c.fill_polygon(&[(x - 4.5, cy - 2.0), (x + 4.5, cy - 2.0), (x, cy + 3.0)], if hot { TEXT } else { DIM });
+    ui.c.fill_polygon(
+        &[(x - 4.5, cy - 2.0), (x + 4.5, cy - 2.0), (x, cy + 3.0)],
+        if hot { TEXT } else { DIM },
+    );
     ui.hit(r, t);
     for (k, x) in TOOL_X.into_iter().enumerate() {
         let r = Rect::new(x - 12.0, cy - 9.0, 24.0, 18.0);
@@ -780,7 +1008,10 @@ fn tools(ui: &mut Ui) {
 /// The pad's dot for mod X and mod Y (0 .. 1024).
 pub fn pad_point(x: i32, y: i32) -> (f32, f32) {
     let r = PAD.inset(6.0);
-    (r.x + r.w * x.clamp(0, 1024) as f32 / 1024.0, r.bottom() - r.h * y.clamp(0, 1024) as f32 / 1024.0)
+    (
+        r.x + r.w * x.clamp(0, 1024) as f32 / 1024.0,
+        r.bottom() - r.h * y.clamp(0, 1024) as f32 / 1024.0,
+    )
 }
 
 /// Mod X and mod Y at a point of the pad.
@@ -792,11 +1023,22 @@ pub fn pad_values(x: f32, y: f32) -> (i32, i32) {
 
 fn right_panel(ui: &mut Ui, hint: &str) {
     // The emblem where FL has its logo, on the header band's centre line like the header buttons.
-    emblem(ui, LOGO.x + 3.0, HEADER_Y, false, Font::condensed(18, 0).bold(), 6.0);
+    emblem(
+        ui,
+        LOGO.x + 3.0,
+        HEADER_Y,
+        false,
+        Font::condensed(18, 0).bold(),
+        6.0,
+    );
     ui.hit(LOGO, Target::Logo);
     for (i, x) in HEADER_X.into_iter().enumerate() {
         let (y, rad) = (HEADER_Y, 11.0);
-        let t = if i == 0 { Target::Inert("Show / hide left controls panel (not done yet)") } else { Target::Header(i) };
+        let t = if i == 0 {
+            Target::Inert("Show / hide left controls panel (not done yet)")
+        } else {
+            Target::Header(i)
+        };
         let r = Rect::new(x - rad, y - rad, 2.0 * rad, 2.0 * rad);
         let mut st = ui.state(r, &t);
         st.disabled = i == 0;
@@ -806,11 +1048,20 @@ fn right_panel(ui: &mut Ui, hint: &str) {
             0 => {
                 for k in 0..8 {
                     let a = k as f32 * std::f32::consts::PI / 4.0;
-                    ui.c.line(x + 4.0 * a.cos(), y + 4.0 * a.sin(), x + 7.0 * a.cos(), y + 7.0 * a.sin(), 2.0, ink);
+                    ui.c.line(
+                        x + 4.0 * a.cos(),
+                        y + 4.0 * a.sin(),
+                        x + 7.0 * a.cos(),
+                        y + 7.0 * a.sin(),
+                        2.0,
+                        ink,
+                    );
                 }
                 ui.c.stroke_circle(x, y, 4.0, 1.6, ink);
             }
-            1 => ui.c.fill_polygon(&[(x - 4.5, y - 2.0), (x + 4.5, y - 2.0), (x, y + 3.0)], ink),
+            1 => {
+                ui.c.fill_polygon(&[(x - 4.5, y - 2.0), (x + 4.5, y - 2.0), (x, y + 3.0)], ink)
+            }
             _ => ui.c.text_center(Font::new(13).bold(), r, ink, "?"),
         }
         ui.hit(r, t);
@@ -824,25 +1075,72 @@ fn right_panel(ui: &mut Ui, hint: &str) {
         slider(ui, Some(k), x, r.y + 12.0, cap - 14.0);
     }
     let x = MASTER_X[0];
-    ui.c.fill_polygon(&[(x - 4.0, cap + 3.5), (x + 4.0, cap + 3.5), (x + 4.0, cap - 3.5)], DIM);
+    ui.c.fill_polygon(
+        &[
+            (x - 4.0, cap + 3.5),
+            (x + 4.0, cap + 3.5),
+            (x + 4.0, cap - 3.5),
+        ],
+        DIM,
+    );
     ui.label(SMALL, MASTER_X[1], cap, DIM, "LFO");
     ui.label(SMALL, MASTER_X[2], cap, DIM, "IEF");
     // The envelope follower: its switch centred under the title, the knobs under each other.
     let r = IEF_CARD;
     titled(ui, r, "IEF");
     let w = 14.0 + 3.0 + ui.c.text_width(SMALL, "USE1");
-    lamp(ui, Target::Switch(Sw::Use1), ui.m.st.follow_filter1, (r.cx() - w / 2.0 + 7.0).round(), r.y + BAND + 14.0, "USE1", None);
+    lamp(
+        ui,
+        Target::Switch(Sw::Use1),
+        ui.m.st.follow_filter1,
+        (r.cx() - w / 2.0 + 7.0).round(),
+        r.y + BAND + 14.0,
+        "USE1",
+        None,
+    );
     let cap = r.bottom() - FOOT;
-    knob(ui, Some(FOLLOW_ATTACK), r.cx(), cap - 69.0, 13.5, "ATT", cap - 46.0);
-    knob(ui, Some(FOLLOW_RELEASE), r.cx(), cap - 23.0, 13.5, "REL", cap);
+    knob(
+        ui,
+        Some(FOLLOW_ATTACK),
+        r.cx(),
+        cap - 69.0,
+        13.5,
+        "ATT",
+        cap - 46.0,
+    );
+    knob(
+        ui,
+        Some(FOLLOW_RELEASE),
+        r.cx(),
+        cap - 23.0,
+        13.5,
+        "REL",
+        cap,
+    );
     // The global switches on the left, the oversampling on the right.
     let r = GLOBAL_CARD;
     panel(ui, r);
     let s = ui.m.st;
     let (dc, hq) = (s.dc(), s.hq_envelopes());
     let rows = [r.y + 12.0, r.bottom() - 12.0];
-    lamp(ui, Target::Switch(Sw::Center), dc, r.x + 13.0, rows[0], "CENTER", None);
-    lamp(ui, Target::Switch(Sw::HqEnvelopes), hq, r.x + 13.0, rows[1], "HQ ENVELOPES", None);
+    lamp(
+        ui,
+        Target::Switch(Sw::Center),
+        dc,
+        r.x + 13.0,
+        rows[0],
+        "CENTER",
+        None,
+    );
+    lamp(
+        ui,
+        Target::Switch(Sw::HqEnvelopes),
+        hq,
+        r.x + 13.0,
+        rows[1],
+        "HQ ENVELOPES",
+        None,
+    );
     ui.label(SMALL, OVERSAMPLING.cx(), rows[0], DIM, "OVERSAMPLING");
     let t = Target::Oversampling;
     let st = ui.state(OVERSAMPLING, &t);
@@ -852,8 +1150,23 @@ fn right_panel(ui: &mut Ui, hint: &str) {
     // A pixel between the letters, so that "16x" does not run together at 1x.
     let (s, f) = (OVERSAMPLING_LABELS[o], SMALL.bold());
     let (w, lh) = (lemon::spaced_width(ui.c, f, s, 1.0), ui.c.line_height(f));
-    lemon::spaced(ui.c, f, (r.x + (r.w - 8.0 - w) / 2.0).round(), (r.cy() - lh / 2.0).round(), TEXT, s, 1.0);
-    ui.c.fill_polygon(&[(r.right() - 9.0, r.cy() - 1.5), (r.right() - 4.0, r.cy() - 1.5), (r.right() - 6.5, r.cy() + 1.5)], DIM);
+    lemon::spaced(
+        ui.c,
+        f,
+        (r.x + (r.w - 8.0 - w) / 2.0).round(),
+        (r.cy() - lh / 2.0).round(),
+        TEXT,
+        s,
+        1.0,
+    );
+    ui.c.fill_polygon(
+        &[
+            (r.right() - 9.0, r.cy() - 1.5),
+            (r.right() - 4.0, r.cy() - 1.5),
+            (r.right() - 6.5, r.cy() + 1.5),
+        ],
+        DIM,
+    );
     ui.hit(r, t);
     description(ui, hint);
 }
@@ -863,8 +1176,14 @@ fn modulation(ui: &mut Ui) {
     let on = ui.m.st.smooth();
     band_switch(ui, MOD_CARD, Target::Switch(Sw::Smooth), on, "SMOOTH");
     lemon::plug_well(ui.c, PAD, 6.0);
-    ui.c.fill_rect(edges(PAD.cx(), PAD.cx() + 1.0, PAD.y + 2.0, PAD.bottom() - 2.0), plug::GRID);
-    ui.c.fill_rect(edges(PAD.x + 2.0, PAD.right() - 2.0, PAD.cy(), PAD.cy() + 1.0), plug::GRID);
+    ui.c.fill_rect(
+        edges(PAD.cx(), PAD.cx() + 1.0, PAD.y + 2.0, PAD.bottom() - 2.0),
+        plug::GRID,
+    );
+    ui.c.fill_rect(
+        edges(PAD.x + 2.0, PAD.right() - 2.0, PAD.cy(), PAD.cy() + 1.0),
+        plug::GRID,
+    );
     let (mx, my) = (ui.m.st.mod_x(), ui.m.st.mod_y());
     let (x, y) = pad_point(mx, my);
     let hot = ui.hot(PAD, &Target::Pad);
@@ -883,9 +1202,22 @@ fn description(ui: &mut Ui, hint: &str) {
     let (x, w) = (DESC.x + 7.0, DESC.w - 14.0);
     if hint.is_empty() {
         let text = plain_text(&ui.m.st.description_text());
-        for (k, line) in text.lines().map(str::trim).filter(|l| !l.is_empty()).take(3).enumerate() {
+        for (k, line) in text
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .take(3)
+            .enumerate()
+        {
             let line = elide(ui.c, LABEL, line, w);
-            ui.c.text_clip(LABEL, x, DESC.y + 5.0 + k as f32 * (lh + 1.0), w, if k == 0 { TEXT } else { DIM }, &line);
+            ui.c.text_clip(
+                LABEL,
+                x,
+                DESC.y + 5.0 + k as f32 * (lh + 1.0),
+                w,
+                if k == 0 { TEXT } else { DIM },
+                &line,
+            );
         }
     } else {
         let (left, right) = hint.split_once('\t').unwrap_or((hint, ""));
@@ -908,7 +1240,11 @@ pub fn elide(c: &mut Canvas, f: Font, s: &str, max_w: f32) -> String {
     let (mut lo, mut hi) = (0, chars.len());
     while lo < hi {
         let mid = (lo + hi).div_ceil(2);
-        if c.text_width(f, &cut(mid)) <= max_w { lo = mid } else { hi = mid - 1 }
+        if c.text_width(f, &cut(mid)) <= max_w {
+            lo = mid
+        } else {
+            hi = mid - 1
+        }
     }
     cut(lo)
 }
@@ -919,7 +1255,14 @@ pub fn plain_text(s: &str) -> String {
     if !s.starts_with("{\\rtf") {
         return s.to_string();
     }
-    const SKIP: [&str; 6] = ["fonttbl", "colortbl", "stylesheet", "info", "pict", "generator"];
+    const SKIP: [&str; 6] = [
+        "fonttbl",
+        "colortbl",
+        "stylesheet",
+        "info",
+        "pict",
+        "generator",
+    ];
     let ch: Vec<char> = s.chars().collect();
     let mut out = String::new();
     let mut stack = vec![false];
@@ -993,10 +1336,27 @@ pub fn plain_text(s: &str) -> String {
 
 fn info(ui: &mut Ui) {
     let (w, h) = ui.c.size();
-    let mid = emblem(ui, w / 2.0, h / 2.0 - 45.0, true, Font::condensed(32, 0).bold(), 9.0);
+    let mid = emblem(
+        ui,
+        w / 2.0,
+        h / 2.0 - 45.0,
+        true,
+        Font::condensed(32, 0).bold(),
+        9.0,
+    );
     let v = format!("Version {}", ui.m.version);
     ui.c.text_center(LABEL, Rect::new(0.0, mid.bottom() + 8.0, w, 16.0), DIM, &v);
-    ui.c.text_center(LABEL, Rect::new(0.0, mid.bottom() + 26.0, w, 16.0), DIM, "Lemon Studio's pattern-controlled multi-filter");
-    ui.c.text_center(SMALL, Rect::new(0.0, h - 30.0, w, 16.0), FAINT, "Click to return");
+    ui.c.text_center(
+        LABEL,
+        Rect::new(0.0, mid.bottom() + 26.0, w, 16.0),
+        DIM,
+        "Lemon Studio's pattern-controlled multi-filter",
+    );
+    ui.c.text_center(
+        SMALL,
+        Rect::new(0.0, h - 30.0, w, 16.0),
+        FAINT,
+        "Click to return",
+    );
     ui.hit(Rect::new(0.0, 0.0, w, h), Target::Cover);
 }

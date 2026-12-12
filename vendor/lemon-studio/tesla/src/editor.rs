@@ -13,8 +13,8 @@
 
 use std::any::Any;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 
 use nih_plug::prelude::*;
 use os_hostlink::AudioTo;
@@ -27,10 +27,12 @@ use crate::env::{self, EnvDlg, EnvTool};
 use crate::peaks::Peaks;
 use crate::restore::{self, Deverb, Isolate};
 use crate::sample::{Format, Sample};
-use crate::state;
 use crate::spectral::{self, Blur, Clean, Curve, Equalize, Profile};
+use crate::state;
 use crate::tools::{self, Amp, DrumStretch, Law, Reverb, Stretch};
-use crate::view::{self, AmpCtl, AmpUi, Bt, Hit, Layout, MenuId, Part, Shown, Target, Tr, ViewState};
+use crate::view::{
+    self, AmpCtl, AmpUi, Bt, Hit, Layout, MenuId, Part, Shown, Target, Tr, ViewState,
+};
 use crate::wav::{self, Depth};
 use crate::{Cmd as Play, Shared, TeslaParams};
 
@@ -58,17 +60,39 @@ impl TeslaEditor {
 }
 
 impl Editor for TeslaEditor {
-    fn spawn(&self, parent: ParentWindowHandle, context: Arc<dyn GuiContext>) -> Box<dyn Any + Send> {
+    fn spawn(
+        &self,
+        parent: ParentWindowHandle,
+        context: Arc<dyn GuiContext>,
+    ) -> Box<dyn Any + Send> {
         let scale = f32::from_bits(self.scale.load(Ordering::Relaxed));
         match parent {
             #[cfg(windows)]
-            ParentWindowHandle::Win32Hwnd(hwnd) => Box::new(win32::open(hwnd, scale, self.params.clone(), context, self.hwnd.clone())),
+            ParentWindowHandle::Win32Hwnd(hwnd) => Box::new(win32::open(
+                hwnd,
+                scale,
+                self.params.clone(),
+                context,
+                self.hwnd.clone(),
+            )),
             #[cfg(any(target_os = "linux", all(feature = "embed", not(target_os = "macos"))))]
-            ParentWindowHandle::X11Window(window) => Box::new(gui::open(window, scale, self.params.clone(), context, &self.slot)),
+            ParentWindowHandle::X11Window(window) => Box::new(gui::open(
+                window,
+                scale,
+                self.params.clone(),
+                context,
+                &self.slot,
+            )),
             #[cfg(target_os = "macos")]
             ParentWindowHandle::AppKitNsView(view) => {
                 let scale = os_plugkit::gui::backing_scale(view as usize);
-                Box::new(gui::open(view as usize, scale, self.params.clone(), context, &self.slot))
+                Box::new(gui::open(
+                    view as usize,
+                    scale,
+                    self.params.clone(),
+                    context,
+                    &self.slot,
+                ))
             }
             _ => {
                 let _ = (context, scale);
@@ -106,14 +130,31 @@ pub fn load_file(path: &str) -> Result<Sample, String> {
         }
     }
     let s = os_engine::sample::load(Path::new(path)).map_err(|e| e.to_string())?;
-    let ch = if s.left == s.right { vec![s.left] } else { vec![s.left, s.right] };
+    let ch = if s.left == s.right {
+        vec![s.left]
+    } else {
+        vec![s.left, s.right]
+    };
     Ok(Sample::from_channels(s.rate, ch, Format::Float32))
 }
 
 /// A file name made of `title` (characters a file system refuses are replaced).
 fn file_stem(title: &str) -> String {
-    let t: String = title.chars().map(|c| if "<>:\"/\\|?*".contains(c) || c.is_control() { '_' } else { c }).collect();
-    let t = t.trim().trim_end_matches(".wav").trim_end_matches(".WAV").to_string();
+    let t: String = title
+        .chars()
+        .map(|c| {
+            if "<>:\"/\\|?*".contains(c) || c.is_control() {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let t = t
+        .trim()
+        .trim_end_matches(".wav")
+        .trim_end_matches(".WAV")
+        .to_string();
     if t.is_empty() { "Tesla".into() } else { t }
 }
 
@@ -400,17 +441,40 @@ impl Key {
 #[derive(Clone, Debug, PartialEq)]
 enum Drag {
     /// Selecting from `anchor` (frames), pressed at `x`.
-    Select { anchor: usize, x: f32 },
+    Select {
+        anchor: usize,
+        x: f32,
+    },
     /// A flag: its id, the frame under the press, the flag's position then, whether it has moved.
-    Flag { id: u32, grab: f64, pos: usize, moved: bool },
+    Flag {
+        id: u32,
+        grab: f64,
+        pos: usize,
+        moved: bool,
+    },
     /// The scroll bar's thumb, grabbed this many frames from its start.
-    Scroll { grab: f64 },
+    Scroll {
+        grab: f64,
+    },
     Scrub,
-    Resize { x: f32, y: f32, w: u32, h: u32 },
-    Knob { ctl: AmpCtl, y: f32, v: f32 },
+    Resize {
+        x: f32,
+        y: f32,
+        w: u32,
+        h: u32,
+    },
+    Knob {
+        ctl: AmpCtl,
+        y: f32,
+        v: f32,
+    },
     Fader(AmpCtl),
     /// Envelope `k`'s point `i`; `moved` once its undo step is recorded.
-    Point { k: usize, i: usize, moved: bool },
+    Point {
+        k: usize,
+        i: usize,
+        moved: bool,
+    },
     /// A spectral panel's curve point.
     CurvePoint(usize),
 }
@@ -477,7 +541,10 @@ impl Logic {
     }
 
     pub fn size(&self) -> (u32, u32) {
-        (self.shared.size.0.load(Ordering::Relaxed), self.shared.size.1.load(Ordering::Relaxed))
+        (
+            self.shared.size.0.load(Ordering::Relaxed),
+            self.shared.size.1.load(Ordering::Relaxed),
+        )
     }
 
     fn layout(&self) -> Layout {
@@ -501,12 +568,25 @@ impl Logic {
     }
 
     fn edit_mark(&self) -> EditMark {
-        let (version, path, env, mut view) = self.shared.with_doc(|d| (d.version, d.path.clone(), d.env.clone(), d.view.clone()));
+        let (version, path, env, mut view) = self
+            .shared
+            .with_doc(|d| (d.version, d.path.clone(), d.env.clone(), d.view.clone()));
         (view.start, view.len, view.w, view.h) = (0.0, 0.0, 0, 0);
         let mut rec = self.shared.rec();
         rec.armed = false;
-        let ignore = (self.shared.ignore_host_sel.load(Ordering::Relaxed), self.shared.ignore_own_sel.load(Ordering::Relaxed));
-        EditMark { version, path, env, view, rec, ignore, loaded: self.shared.loaded.load(Ordering::Acquire) }
+        let ignore = (
+            self.shared.ignore_host_sel.load(Ordering::Relaxed),
+            self.shared.ignore_own_sel.load(Ordering::Relaxed),
+        );
+        EditMark {
+            version,
+            path,
+            env,
+            view,
+            rec,
+            ignore,
+            loaded: self.shared.loaded.load(Ordering::Acquire),
+        }
     }
 
     /// Whether the host is to be told that the user edited what it saves since the last call (host link `Edited`):
@@ -522,7 +602,11 @@ impl Logic {
     }
 
     fn at(&self, x: f32, y: f32) -> Option<Target> {
-        self.hits.iter().rev().find(|h| h.r.contains(x, y)).map(|h| h.t)
+        self.hits
+            .iter()
+            .rev()
+            .find(|h| h.r.contains(x, y))
+            .map(|h| h.t)
     }
 
     fn hit_rect(&self, t: Target) -> Option<Rect> {
@@ -554,7 +638,8 @@ impl Logic {
             return f.round() as usize;
         }
         let near = |cands: &mut dyn Iterator<Item = usize>| -> Option<usize> {
-            let best = cands.min_by(|a, b| (*a as f64 - f).abs().total_cmp(&(*b as f64 - f).abs()))?;
+            let best =
+                cands.min_by(|a, b| (*a as f64 - f).abs().total_cmp(&(*b as f64 - f).abs()))?;
             ((best as f64 - f).abs() <= per_px * 10.0).then_some(best)
         };
         let s = &d.sample;
@@ -577,7 +662,10 @@ impl Logic {
                 near(&mut c.into_iter())
             }
             state::SNAP_ZERO => {
-                let (lo, hi) = ((f - per_px * 8.0).max(1.0) as usize, ((f + per_px * 8.0) as usize).min(n - 1));
+                let (lo, hi) = (
+                    (f - per_px * 8.0).max(1.0) as usize,
+                    ((f + per_px * 8.0) as usize).min(n - 1),
+                );
                 let ch = &s.ch[0];
                 near(&mut (lo..=hi).filter(|&i| i < n && (ch[i - 1] <= 0.0) != (ch[i] <= 0.0)))
             }
@@ -661,7 +749,9 @@ impl Logic {
 
     pub fn down(&mut self, x: f32, y: f32, btn: Btn, m: Mods, dbl: bool) -> Vec<Act> {
         self.view.mouse = Some((x, y));
-        let Some(t) = self.at(x, y) else { return vec![] };
+        let Some(t) = self.at(x, y) else {
+            return vec![];
+        };
         self.view.pressed = Some(t);
         if self.view.amp.is_some() && !matches!(t, Target::Amp(_) | Target::AmpPanel) {
             // The Amp panel is modal over the editor.
@@ -702,7 +792,16 @@ impl Logic {
             }
             Target::Wave => acts.extend(self.wave_down(x, y, m, dbl)),
             Target::Flag(id) => {
-                let (grab, pos) = self.doc(|d| (self.frame_at(d, x), d.sample.cues.iter().find(|c| c.id == id).map_or(0, |c| c.pos)));
+                let (grab, pos) = self.doc(|d| {
+                    (
+                        self.frame_at(d, x),
+                        d.sample
+                            .cues
+                            .iter()
+                            .find(|c| c.id == id)
+                            .map_or(0, |c| c.pos),
+                    )
+                });
                 if dbl {
                     acts.push(Act::TypeIn(Prompt::Rename(id), x, y));
                 } else {
@@ -718,7 +817,12 @@ impl Logic {
                             }
                         }
                     });
-                    self.drag = Some(Drag::Flag { id, grab, pos, moved: false });
+                    self.drag = Some(Drag::Flag {
+                        id,
+                        grab,
+                        pos,
+                        moved: false,
+                    });
                 }
             }
             Target::LoopFlag => {
@@ -737,7 +841,11 @@ impl Logic {
                 });
                 if n > 0.0 {
                     let f = (x - inner.x) as f64 / inner.w as f64 * n;
-                    let grab = if f >= start && f <= start + len { f - start } else { len / 2.0 };
+                    let grab = if f >= start && f <= start + len {
+                        f - start
+                    } else {
+                        len / 2.0
+                    };
                     self.drag = Some(Drag::Scroll { grab });
                     acts.extend(self.moved(x, y, m));
                 }
@@ -768,7 +876,8 @@ impl Logic {
             Target::Wave => {
                 // In an envelope mode a right click on a point deletes it.
                 let k = self.doc(|d| if d.frames() > 0 { d.env_shown() } else { None });
-                let hit = k.and_then(|k| self.doc(|d| self.env_point_at(d, k, x, y)).map(|i| (k, i)));
+                let hit =
+                    k.and_then(|k| self.doc(|d| self.env_point_at(d, k, x, y)).map(|i| (k, i)));
                 match hit {
                     Some((k, i)) => {
                         let removed = self.doc(|d| {
@@ -809,19 +918,35 @@ impl Logic {
     /// Amp panel control `c` back to its default (its knobs and faders; the panel's buttons have none).
     fn reset_amp(&mut self, c: AmpCtl) {
         let d = Amp::default();
-        let defaults = AmpUi { eq: Some(Equalize::default()), blur: Some(Blur::default()), clean: Some(Clean::default()), ..AmpUi::default() };
+        let defaults = AmpUi {
+            eq: Some(Equalize::default()),
+            blur: Some(Blur::default()),
+            clean: Some(Clean::default()),
+            ..AmpUi::default()
+        };
         let v = match c {
-            AmpCtl::Mix | AmpCtl::Amount | AmpCtl::Offset | AmpCtl::Threshold | AmpCtl::Reduction | AmpCtl::ClipLevel | AmpCtl::Sensitivity => {
-                Self::spectral_value(&defaults, c).unwrap_or(0.0)
-            }
+            AmpCtl::Mix
+            | AmpCtl::Amount
+            | AmpCtl::Offset
+            | AmpCtl::Threshold
+            | AmpCtl::Reduction
+            | AmpCtl::ClipLevel
+            | AmpCtl::Sensitivity => Self::spectral_value(&defaults, c).unwrap_or(0.0),
             AmpCtl::Pan => d.pan,
             AmpCtl::Sep => d.sep,
             AmpCtl::Left => d.left,
             AmpCtl::Volume => d.volume,
             AmpCtl::Right => d.right,
-            AmpCtl::Pitch | AmpCtl::Time | AmpCtl::Formant | AmpCtl::Slope | AmpCtl::Dry | AmpCtl::Decay => 0.0,
+            AmpCtl::Pitch
+            | AmpCtl::Time
+            | AmpCtl::Formant
+            | AmpCtl::Slope
+            | AmpCtl::Dry
+            | AmpCtl::Decay => 0.0,
             AmpCtl::EnvA | AmpCtl::EnvB => {
-                let Some(e) = self.view.amp.and_then(|u| u.env) else { return };
+                let Some(e) = self.view.amp.and_then(|u| u.env) else {
+                    return;
+                };
                 let d = EnvDlg::new(e.tool);
                 if c == AmpCtl::EnvA { d.a } else { d.b }
             }
@@ -842,7 +967,13 @@ impl Logic {
         let p = d.env.points(k, n);
         p.iter()
             .enumerate()
-            .map(|(i, q)| (i, (view::frame_x(lane, start, per_px, q.pos) - x).hypot(view::env_y(lane, q.v) - y)))
+            .map(|(i, q)| {
+                (
+                    i,
+                    (view::frame_x(lane, start, per_px, q.pos) - x)
+                        .hypot(view::env_y(lane, q.v) - y),
+                )
+            })
             .filter(|&(_, dist)| dist <= view::GRAB)
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(i, _)| i)
@@ -864,7 +995,12 @@ impl Logic {
                     }
                     on
                 });
-                self.hint = if on == Some(true) { "Envelope point: smooth curve" } else { "Envelope point: straight line" }.into();
+                self.hint = if on == Some(true) {
+                    "Envelope point: smooth curve"
+                } else {
+                    "Envelope point: straight line"
+                }
+                .into();
                 self.drag = None;
                 return Some(vec![Act::Repaint]);
             }
@@ -873,7 +1009,8 @@ impl Logic {
                     let n = d.frames();
                     let p = d.env.points(k, n)[i];
                     if p.v != env::MID {
-                        d.edit_env("Reset envelope point").move_point(k, n, i, p.pos, env::MID);
+                        d.edit_env("Reset envelope point")
+                            .move_point(k, n, i, p.pos, env::MID);
                     }
                 });
                 self.drag = None;
@@ -892,9 +1029,16 @@ impl Logic {
             if (view::env_y(lane, v) - y).abs() > view::GRAB {
                 return None;
             }
-            Some(d.edit_env("Add envelope point").insert(k, n, f, view::env_v(lane, y)))
+            Some(
+                d.edit_env("Add envelope point")
+                    .insert(k, n, f, view::env_v(lane, y)),
+            )
         })?;
-        self.drag = Some(Drag::Point { k, i: added, moved: true });
+        self.drag = Some(Drag::Point {
+            k,
+            i: added,
+            moved: true,
+        });
         self.hint = format!("{}: {}", env::NAMES[k], env::text(k, view::env_v(lane, y)));
         Some(vec![Act::Repaint])
     }
@@ -912,7 +1056,13 @@ impl Logic {
             // Double-click: the region under the pointer, or the whole sample.
             self.doc(|d| {
                 let f = self.frame_at(d, x).max(0.0) as usize;
-                let r = d.sample.cues.iter().rev().find(|c| c.is_region() && f >= c.pos && f <= c.end()).map(|c| (c.pos, c.end()));
+                let r = d
+                    .sample
+                    .cues
+                    .iter()
+                    .rev()
+                    .find(|c| c.is_region() && f >= c.pos && f <= c.end())
+                    .map(|c| (c.pos, c.end()));
                 let (a, b) = r.unwrap_or((0, d.frames() - 1));
                 d.select(a, b);
             });
@@ -924,13 +1074,20 @@ impl Logic {
             // Shift extends the selection from its far end.
             match (m.shift, d.sel) {
                 (true, Some((a, b))) => {
-                    let far = if (f as isize - a as isize).abs() > (f as isize - b as isize).abs() { a } else { b + 1 };
+                    let far = if (f as isize - a as isize).abs() > (f as isize - b as isize).abs() {
+                        a
+                    } else {
+                        b + 1
+                    };
                     (far, true)
                 }
                 _ => (f, false),
             }
         });
-        self.drag = Some(Drag::Select { anchor, x: if keep { f32::NAN } else { x } });
+        self.drag = Some(Drag::Select {
+            anchor,
+            x: if keep { f32::NAN } else { x },
+        });
         if keep {
             return self.moved(x, 0.0, m);
         }
@@ -961,10 +1118,18 @@ impl Logic {
                 });
                 let len = self.doc(|d| d.sel.map(|(a, b)| (b + 1 - a, d.sample.rate)));
                 if let Some((n, rate)) = len {
-                    self.hint = format!("Selection: {}", view::time_text(state::TIME_MSM, n as f64, rate, 0.0, 1.0));
+                    self.hint = format!(
+                        "Selection: {}",
+                        view::time_text(state::TIME_MSM, n as f64, rate, 0.0, 1.0)
+                    );
                 }
             }
-            Some(Drag::Flag { id, grab, pos, moved }) => {
+            Some(Drag::Flag {
+                id,
+                grab,
+                pos,
+                moved,
+            }) => {
                 if self.doc(|d| d.view.freeze) {
                     self.hint = "Regions are frozen (Regions > Freeze all)".into();
                     return vec![Act::Repaint];
@@ -1017,7 +1182,11 @@ impl Logic {
                         return;
                     }
                     let pos = self.frame_at(d, x).round().clamp(0.0, (n - 1) as f64);
-                    let e = if moved { d.env_mut() } else { d.edit_env("Move envelope point") };
+                    let e = if moved {
+                        d.env_mut()
+                    } else {
+                        d.edit_env("Move envelope point")
+                    };
                     e.move_point(k, n, i, pos, v);
                 });
                 if let Some(Drag::Point { moved, .. }) = &mut self.drag {
@@ -1028,7 +1197,10 @@ impl Logic {
             Some(Drag::CurvePoint(i)) => {
                 if let Some(ui) = &mut self.view.amp {
                     let (_, bx, _) = view::spectral_parts(&lay, ui);
-                    let (px, v) = (((x - bx.x) / bx.w).clamp(0.0, 1.0) as f64, ((bx.bottom() - y) / bx.h).clamp(0.0, 1.0));
+                    let (px, v) = (
+                        ((x - bx.x) / bx.w).clamp(0.0, 1.0) as f64,
+                        ((bx.bottom() - y) / bx.h).clamp(0.0, 1.0),
+                    );
                     ui.curve.move_point(i, px, v);
                 }
                 self.hint = self.curve_hint();
@@ -1067,7 +1239,31 @@ impl Logic {
 
     pub fn wheel(&mut self, x: f32, y: f32, notches: f32, m: Mods) -> Vec<Act> {
         match self.at(x, y) {
-            Some(Target::Amp(c @ (AmpCtl::Pan | AmpCtl::Sep | AmpCtl::Left | AmpCtl::Volume | AmpCtl::Right | AmpCtl::Pitch | AmpCtl::Time | AmpCtl::Formant | AmpCtl::Slope | AmpCtl::Dry | AmpCtl::Wet | AmpCtl::Decay | AmpCtl::Mix | AmpCtl::Amount | AmpCtl::Offset | AmpCtl::Threshold | AmpCtl::Reduction | AmpCtl::ClipLevel | AmpCtl::Sensitivity | AmpCtl::EnvA | AmpCtl::EnvB | AmpCtl::VoiceMix | AmpCtl::DeverbMix))) => {
+            Some(Target::Amp(
+                c @ (AmpCtl::Pan
+                | AmpCtl::Sep
+                | AmpCtl::Left
+                | AmpCtl::Volume
+                | AmpCtl::Right
+                | AmpCtl::Pitch
+                | AmpCtl::Time
+                | AmpCtl::Formant
+                | AmpCtl::Slope
+                | AmpCtl::Dry
+                | AmpCtl::Wet
+                | AmpCtl::Decay
+                | AmpCtl::Mix
+                | AmpCtl::Amount
+                | AmpCtl::Offset
+                | AmpCtl::Threshold
+                | AmpCtl::Reduction
+                | AmpCtl::ClipLevel
+                | AmpCtl::Sensitivity
+                | AmpCtl::EnvA
+                | AmpCtl::EnvB
+                | AmpCtl::VoiceMix
+                | AmpCtl::DeverbMix),
+            )) => {
                 // A notch moves a knob or fader 1/32 of the way from its centre to an end (spec:
                 // plugins/edison/tools.md "Amp, measured").
                 let v = self.amp_value(c) + notches / 32.0;
@@ -1081,7 +1277,11 @@ impl Logic {
                     self.scroll_by(-notches * 60.0);
                 } else {
                     let at = self.doc(|d| self.frame_at(d, x));
-                    let at = if self.at(x, y) == Some(Target::Scroll) { None } else { Some(at) };
+                    let at = if self.at(x, y) == Some(Target::Scroll) {
+                        None
+                    } else {
+                        Some(at)
+                    };
                     self.zoom(0.8f64.powf(notches as f64), at);
                 }
             }
@@ -1091,7 +1291,9 @@ impl Logic {
     }
 
     fn hover_hint(&self, x: f32, y: f32) -> String {
-        let Some(t) = self.at(x, y) else { return String::new() };
+        let Some(t) = self.at(x, y) else {
+            return String::new();
+        };
         if self.view.amp.is_some() {
             return match t {
                 Target::Amp(c) => self.amp_hint(c),
@@ -1124,7 +1326,13 @@ impl Logic {
             });
         }
         let rec = self.shared.rec();
-        view::hint(&t, &view::HintCtx { when: rec.when, max: rec.max })
+        view::hint(
+            &t,
+            &view::HintCtx {
+                when: rec.when,
+                max: rec.max,
+            },
+        )
     }
 
     // ------------------------------------------------------------------------------------------- tools
@@ -1133,7 +1341,10 @@ impl Logic {
     fn tool(&mut self, i: usize, right: bool, x: f32, y: f32) -> Vec<Act> {
         let def = &view::TOOLS[i];
         if !(if right { def.right } else { def.left }) {
-            self.hint = format!("{} is not in this version", def.hint.split(" (").next().unwrap_or(def.hint));
+            self.hint = format!(
+                "{} is not in this version",
+                def.hint.split(" (").next().unwrap_or(def.hint)
+            );
             return vec![Act::Repaint];
         }
         let cmd = match (i, right) {
@@ -1154,7 +1365,11 @@ impl Logic {
             (15, true) => return vec![Act::Menu(MenuReq::Slice, x, y)],
             (6, false) => {
                 let region = self.doc(|d| d.sel.is_some());
-                if region { Cmd::AddRegion } else { Cmd::AddMarker }
+                if region {
+                    Cmd::AddRegion
+                } else {
+                    Cmd::AddMarker
+                }
             }
             (6, true) => Cmd::DeleteCueHere,
             (7, false) => Cmd::SetLoop,
@@ -1171,7 +1386,11 @@ impl Logic {
             (12, true) => Cmd::Tool(ToolCmd::DrumStretch),
             (16, false) => Cmd::Save(Depth::Own),
             (16, true) => Cmd::Save(Depth::Int24),
-            (17, b) => Cmd::Send(if b { AudioTo::Channel } else { AudioTo::Playlist }),
+            (17, b) => Cmd::Send(if b {
+                AudioTo::Channel
+            } else {
+                AudioTo::Playlist
+            }),
             _ => Cmd::None,
         };
         self.pick(&MenuReq::Main(MenuId::Tools), cmd, x, y)
@@ -1180,16 +1399,33 @@ impl Logic {
     fn run_tool(&mut self, t: ToolCmd) -> Vec<Act> {
         let thr = self.view.gate.unwrap_or(tools::GATE_DEFAULT);
         let ok = self.doc(|d| match t {
-            ToolCmd::Amp | ToolCmd::Stretch | ToolCmd::DrumStretch | ToolCmd::Reverb | ToolCmd::Equalize | ToolCmd::Blur | ToolCmd::CleanUp | ToolCmd::AcquireNoise => false,
+            ToolCmd::Amp
+            | ToolCmd::Stretch
+            | ToolCmd::DrumStretch
+            | ToolCmd::Reverb
+            | ToolCmd::Equalize
+            | ToolCmd::Blur
+            | ToolCmd::CleanUp
+            | ToolCmd::AcquireNoise => false,
             ToolCmd::VocalIsolate | ToolCmd::Deverb => false,
-            ToolCmd::AcquireThreshold | ToolCmd::TrimAllNoise | ToolCmd::EnvDialog(_) | ToolCmd::Score => false,
-            ToolCmd::SmoothPoints => d.env_tool("Turn all points smooth", |e, k, n| e.smooth_all(k, n)),
+            ToolCmd::AcquireThreshold
+            | ToolCmd::TrimAllNoise
+            | ToolCmd::EnvDialog(_)
+            | ToolCmd::Score => false,
+            ToolCmd::SmoothPoints => {
+                d.env_tool("Turn all points smooth", |e, k, n| e.smooth_all(k, n))
+            }
             ToolCmd::Scratch => d.scratch(),
             ToolCmd::GateNoise => {
-                let gated = d.range().is_some_and(|(a, b)| tools::gate_gain(&d.sample, a, b, thr).iter().any(|&g| g < 1.0));
-                gated && d.tool("Gate noise", |s, a, b| {
-                    tools::gate(s, a, b, thr);
-                })
+                let gated = d.range().is_some_and(|(a, b)| {
+                    tools::gate_gain(&d.sample, a, b, thr)
+                        .iter()
+                        .any(|&g| g < 1.0)
+                });
+                gated
+                    && d.tool("Gate noise", |s, a, b| {
+                        tools::gate(s, a, b, thr);
+                    })
             }
             ToolCmd::TrimSideNoise => d.trim_side_noise(thr),
             ToolCmd::ReversePolarity => d.tool("Reverse polarity", tools::reverse_polarity),
@@ -1211,25 +1447,42 @@ impl Logic {
             ToolCmd::DeclickOut => d.tool("Declick out", tools::declick_out),
             ToolCmd::Center => d.tool("Center", tools::center),
             ToolCmd::Reverse => d.tool("Reverse", tools::reverse),
-            ToolCmd::Swap => d.sample.channels() == 2 && d.tool("Swap channels", tools::swap_channels),
-            ToolCmd::LeftToMono => d.sample.channels() == 2 && d.whole("Convert left channel to mono", |s| {
-                tools::channel_to_mono(s, 0);
-                true
-            }),
-            ToolCmd::RightToMono => d.sample.channels() == 2 && d.whole("Convert right channel to mono", |s| {
-                tools::channel_to_mono(s, 1);
-                true
-            }),
-            ToolCmd::MonoSignal => d.whole("Convert mono signal to mono format", tools::mono_signal_to_mono),
+            ToolCmd::Swap => {
+                d.sample.channels() == 2 && d.tool("Swap channels", tools::swap_channels)
+            }
+            ToolCmd::LeftToMono => {
+                d.sample.channels() == 2
+                    && d.whole("Convert left channel to mono", |s| {
+                        tools::channel_to_mono(s, 0);
+                        true
+                    })
+            }
+            ToolCmd::RightToMono => {
+                d.sample.channels() == 2
+                    && d.whole("Convert right channel to mono", |s| {
+                        tools::channel_to_mono(s, 1);
+                        true
+                    })
+            }
+            ToolCmd::MonoSignal => d.whole(
+                "Convert mono signal to mono format",
+                tools::mono_signal_to_mono,
+            ),
             ToolCmd::Noise => {
                 let seed = d.version.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x7e51a;
-                d.tool("Generate noise", |s, a, b| tools::generate_noise(s, a, b, seed))
+                d.tool("Generate noise", |s, a, b| {
+                    tools::generate_noise(s, a, b, seed)
+                })
             }
             ToolCmd::NormalizeRegions => d.tool_regions("Normalize all regions", |s, a, b| {
                 tools::normalize(s, a, b);
             }),
-            ToolCmd::DeclickInRegions => d.tool_regions("Declick in all regions", tools::declick_in),
-            ToolCmd::DeclickOutRegions => d.tool_regions("Declick out all regions", tools::declick_out),
+            ToolCmd::DeclickInRegions => {
+                d.tool_regions("Declick in all regions", tools::declick_in)
+            }
+            ToolCmd::DeclickOutRegions => {
+                d.tool_regions("Declick out all regions", tools::declick_out)
+            }
             ToolCmd::Mixdown => d.mixdown(),
             ToolCmd::CancelEnvelopes => d.env_shown().is_some() && d.cancel_envelopes(),
             ToolCmd::PointsAtSelection => d.env_points_at(false),
@@ -1238,17 +1491,32 @@ impl Logic {
                 e.flip(k, n);
                 true
             }),
-            ToolCmd::NormalizeEnvelope => d.env_tool("Normalize envelope levels", |e, k, n| e.normalize(k, n)),
-            ToolCmd::AutoSlice(_) | ToolCmd::GridSlice(_) | ToolCmd::DetectBeats | ToolCmd::DetectPitch => false,
+            ToolCmd::NormalizeEnvelope => {
+                d.env_tool("Normalize envelope levels", |e, k, n| e.normalize(k, n))
+            }
+            ToolCmd::AutoSlice(_)
+            | ToolCmd::GridSlice(_)
+            | ToolCmd::DetectBeats
+            | ToolCmd::DetectPitch => false,
             ToolCmd::ZeroCross => d.zero_cross_regions(),
         });
         match t {
             ToolCmd::AutoSlice(k) | ToolCmd::GridSlice(k) => {
                 let k = k.min(2) as usize;
                 let grid = matches!(t, ToolCmd::GridSlice(_));
-                let n = self.doc(|d| if grid { d.grid_slice(k) } else { d.auto_slice(k) });
+                let n = self.doc(|d| {
+                    if grid {
+                        d.grid_slice(k)
+                    } else {
+                        d.auto_slice(k)
+                    }
+                });
                 if n > 0 {
-                    let name = if grid { doc::GRID_SLICING[k] } else { doc::AUTO_SLICING[k] };
+                    let name = if grid {
+                        doc::GRID_SLICING[k]
+                    } else {
+                        doc::AUTO_SLICING[k]
+                    };
                     self.hint = format!("{name}: {n} slice{}", if n == 1 { "" } else { "s" });
                 }
                 return vec![Act::Repaint];
@@ -1266,7 +1534,10 @@ impl Logic {
                 if self.doc(|d| d.frames()) > 0 {
                     let n = self.doc(|d| d.detect_pitch_regions());
                     self.hint = if n > 0 {
-                        format!("Detect pitch regions: {n} region{}", if n == 1 { "" } else { "s" })
+                        format!(
+                            "Detect pitch regions: {n} region{}",
+                            if n == 1 { "" } else { "s" }
+                        )
                     } else {
                         "Detect pitch regions: no held note found".into()
                     };
@@ -1281,7 +1552,14 @@ impl Logic {
                     } else {
                         let bpm = self.score_tempo();
                         let beats = |t: f64| t * bpm / 60.0;
-                        let notes = notes.into_iter().map(|n| os_hostlink::NoteOut { start: beats(n.start), end: beats(n.end), ..n }).collect();
+                        let notes = notes
+                            .into_iter()
+                            .map(|n| os_hostlink::NoteOut {
+                                start: beats(n.start),
+                                end: beats(n.end),
+                                ..n
+                            })
+                            .collect();
                         return vec![Act::Repaint, Act::Score(notes)];
                     }
                 }
@@ -1292,11 +1570,16 @@ impl Logic {
                 return vec![Act::Repaint];
             }
             ToolCmd::ZeroCross if !ok => {
-                self.hint = "Zero-cross check: every region already starts and ends at a zero crossing".into();
+                self.hint =
+                    "Zero-cross check: every region already starts and ends at a zero crossing"
+                        .into();
                 return vec![Act::Repaint];
             }
             ToolCmd::AcquireThreshold => {
-                if let Some(v) = self.doc(|d| d.range().map(|(a, b)| tools::noise_threshold(&d.sample, a, b))) {
+                if let Some(v) = self.doc(|d| {
+                    d.range()
+                        .map(|(a, b)| tools::noise_threshold(&d.sample, a, b))
+                }) {
                     self.view.gate = Some(v);
                     self.view.mark = true;
                     self.hint = format!("Noise threshold acquired: {}", gate_db(v));
@@ -1307,30 +1590,57 @@ impl Logic {
                 if self.doc(|d| d.frames()) > 0 {
                     let n = self.doc(|d| d.trim_all_noise(thr));
                     self.hint = if n > 0 {
-                        format!("Trim all noise & slice up: {n} slice{}", if n == 1 { "" } else { "s" })
+                        format!(
+                            "Trim all noise & slice up: {n} slice{}",
+                            if n == 1 { "" } else { "s" }
+                        )
                     } else {
-                        format!("Trim all noise & slice up: nothing over the noise threshold ({})", gate_db(thr))
+                        format!(
+                            "Trim all noise & slice up: nothing over the noise threshold ({})",
+                            gate_db(thr)
+                        )
                     };
                 }
                 return vec![Act::Repaint];
             }
             ToolCmd::GateNoise | ToolCmd::TrimSideNoise if !ok && self.doc(|d| d.frames()) > 0 => {
-                let what = if t == ToolCmd::GateNoise { "Gate noise: nothing stays" } else { "Trim side noise: nothing to trim, or nothing" };
-                self.hint = format!("{what} under the noise threshold ({}) long enough; acquire one with Alt+N", gate_db(thr));
+                let what = if t == ToolCmd::GateNoise {
+                    "Gate noise: nothing stays"
+                } else {
+                    "Trim side noise: nothing to trim, or nothing"
+                };
+                self.hint = format!(
+                    "{what} under the noise threshold ({}) long enough; acquire one with Alt+N",
+                    gate_db(thr)
+                );
                 return vec![Act::Repaint];
             }
             _ => {}
         }
         if let ToolCmd::EnvDialog(tool) = t {
             if self.doc(|d| d.frames() > 0 && d.env_shown().is_some()) {
-                self.view.amp = Some(AmpUi { env: Some(EnvDlg::new(tool)), ..AmpUi::default() });
+                self.view.amp = Some(AmpUi {
+                    env: Some(EnvDlg::new(tool)),
+                    ..AmpUi::default()
+                });
                 self.hint = format!("{} of the shown envelope", tool.name());
             } else {
                 self.hint = "The envelope tools work in an envelope mode (the bottom bar)".into();
             }
         } else if t == ToolCmd::AcquireNoise {
             self.acquire_noise();
-        } else if matches!(t, ToolCmd::Amp | ToolCmd::Stretch | ToolCmd::DrumStretch | ToolCmd::Reverb | ToolCmd::Equalize | ToolCmd::Blur | ToolCmd::CleanUp | ToolCmd::VocalIsolate | ToolCmd::Deverb) {
+        } else if matches!(
+            t,
+            ToolCmd::Amp
+                | ToolCmd::Stretch
+                | ToolCmd::DrumStretch
+                | ToolCmd::Reverb
+                | ToolCmd::Equalize
+                | ToolCmd::Blur
+                | ToolCmd::CleanUp
+                | ToolCmd::VocalIsolate
+                | ToolCmd::Deverb
+        ) {
             if self.doc(|d| d.frames()) > 0 {
                 let stretch = (t == ToolCmd::Stretch).then(Stretch::default);
                 let drum = (t == ToolCmd::DrumStretch).then(DrumStretch::default);
@@ -1340,8 +1650,23 @@ impl Logic {
                 let clean = (t == ToolCmd::CleanUp).then(Clean::default);
                 let voice = (t == ToolCmd::VocalIsolate).then(Isolate::default);
                 let deverb = (t == ToolCmd::Deverb).then(Deverb::default);
-                let curve = if blur.is_some() { Curve::bell() } else { Curve::flat() };
-                self.view.amp = Some(AmpUi { stretch, drum, reverb, eq, blur, clean, voice, deverb, curve, ..AmpUi::default() });
+                let curve = if blur.is_some() {
+                    Curve::bell()
+                } else {
+                    Curve::flat()
+                };
+                self.view.amp = Some(AmpUi {
+                    stretch,
+                    drum,
+                    reverb,
+                    eq,
+                    blur,
+                    clean,
+                    voice,
+                    deverb,
+                    curve,
+                    ..AmpUi::default()
+                });
                 self.backdrop();
                 self.hint = match t {
                     ToolCmd::Stretch => "Time stretch / pitch shift of the selection",
@@ -1356,10 +1681,16 @@ impl Logic {
                 }
                 .into();
                 if t == ToolCmd::Deverb {
-                    let rt = self.doc(|d| d.range().and_then(|(a, b)| restore::range_rt60(&d.sample, a, b)));
+                    let rt = self.doc(|d| {
+                        d.range()
+                            .and_then(|(a, b)| restore::range_rt60(&d.sample, a, b))
+                    });
                     self.hint = match rt {
                         Some(s) => format!("Deverb: reverb time about {s:.2} s"),
-                        None => format!("Deverb: no reverb tail found, {:.2} s assumed", restore::RT60_FALLBACK),
+                        None => format!(
+                            "Deverb: no reverb tail found, {:.2} s assumed",
+                            restore::RT60_FALLBACK
+                        ),
                     };
                 }
             }
@@ -1374,7 +1705,10 @@ impl Logic {
         let got = self.doc(|d| {
             let (a, b) = d.range()?;
             let ch: Vec<&[f32]> = d.sample.ch.iter().map(|c| &c[a..=b]).collect();
-            Some((spectral::acquire(&ch, d.sample.rate), view::time_text(state::TIME_MSM, (b + 1 - a) as f64, d.sample.rate, 0.0, 1.0)))
+            Some((
+                spectral::acquire(&ch, d.sample.rate),
+                view::time_text(state::TIME_MSM, (b + 1 - a) as f64, d.sample.rate, 0.0, 1.0),
+            ))
         });
         let Some((p, len)) = got else { return };
         self.noise = Some(p);
@@ -1390,12 +1724,16 @@ impl Logic {
         let Some(ui) = self.view.amp else { return };
         let mean = |p: &Profile| {
             let k = p.mag.len().max(1) as f32;
-            let m: Vec<f32> = (0..p.mag.first().map_or(0, |c| c.len())).map(|i| p.mag.iter().map(|c| c[i]).sum::<f32>() / k).collect();
+            let m: Vec<f32> = (0..p.mag.first().map_or(0, |c| c.len()))
+                .map(|i| p.mag.iter().map(|c| c[i]).sum::<f32>() / k)
+                .collect();
             spectral::columns(&m, p.n, p.rate, COLS)
         };
         self.view.backdrop = if ui.eq.is_some() {
             self.doc(|d| {
-                let Some((a, b)) = d.range() else { return Vec::new() };
+                let Some((a, b)) = d.range() else {
+                    return Vec::new();
+                };
                 let b = b.min(a + 10 * d.sample.rate as usize);
                 let ch: Vec<&[f32]> = d.sample.ch.iter().map(|c| &c[a..=b]).collect();
                 mean(&spectral::acquire(&ch, d.sample.rate))
@@ -1418,7 +1756,12 @@ impl Logic {
             .points()
             .iter()
             .enumerate()
-            .map(|(i, q)| (i, (bx.x + q.pos as f32 * bx.w - x).hypot(bx.bottom() - q.v * bx.h - y)))
+            .map(|(i, q)| {
+                (
+                    i,
+                    (bx.x + q.pos as f32 * bx.w - x).hypot(bx.bottom() - q.v * bx.h - y),
+                )
+            })
             .filter(|&(_, dist)| dist <= view::GRAB)
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(i, _)| i)
@@ -1429,12 +1772,17 @@ impl Logic {
     fn curve_down(&mut self, x: f32, y: f32, dbl: bool) -> Vec<Act> {
         let lay = self.layout();
         let hit = self.curve_point_at(x, y);
-        let Some(ui) = &mut self.view.amp else { return vec![] };
+        let Some(ui) = &mut self.view.amp else {
+            return vec![];
+        };
         if ui.clean.is_some() {
             return vec![Act::Repaint];
         }
         let (_, bx, _) = view::spectral_parts(&lay, ui);
-        let (px, v) = (((x - bx.x) / bx.w).clamp(0.0, 1.0) as f64, ((bx.bottom() - y) / bx.h).clamp(0.0, 1.0));
+        let (px, v) = (
+            ((x - bx.x) / bx.w).clamp(0.0, 1.0) as f64,
+            ((bx.bottom() - y) / bx.h).clamp(0.0, 1.0),
+        );
         match hit {
             Some(i) if dbl => {
                 let q = ui.curve.points()[i];
@@ -1453,9 +1801,15 @@ impl Logic {
 
     /// The curve's reading under the pointer (at the point under it, if any).
     fn curve_hint(&self) -> String {
-        let Some(ui) = self.view.amp else { return String::new() };
+        let Some(ui) = self.view.amp else {
+            return String::new();
+        };
         if ui.clean.is_some() {
-            return if self.noise.is_some() { "The noise profile, and the threshold over it".into() } else { "No noise profile yet".into() };
+            return if self.noise.is_some() {
+                "The noise profile, and the threshold over it".into()
+            } else {
+                "No noise profile yet".into()
+            };
         }
         let (_, bx, _) = view::spectral_parts(&self.layout(), &ui);
         let (mx, my) = self.view.mouse.unwrap_or((bx.cx(), bx.cy()));
@@ -1472,15 +1826,27 @@ impl Logic {
         };
         if ui.eq.is_some() {
             let hz = spectral::eq_hz(x);
-            let f = if hz >= 1000.0 { format!("{:.2} kHz", hz / 1000.0) } else { format!("{hz:.0} Hz") };
-            format!("{f}: {:+.1} dB \u{00b7} click to add a point, right-click one to delete it", spectral::eq_db(v))
+            let f = if hz >= 1000.0 {
+                format!("{:.2} kHz", hz / 1000.0)
+            } else {
+                format!("{hz:.0} Hz")
+            };
+            format!(
+                "{f}: {:+.1} dB \u{00b7} click to add a point, right-click one to delete it",
+                spectral::eq_db(v)
+            )
         } else {
-            format!("Impulse: {:.0}% \u{00b7} click to add a point, right-click one to delete it", v * 100.0)
+            format!(
+                "Impulse: {:.0}% \u{00b7} click to add a point, right-click one to delete it",
+                v * 100.0
+            )
         }
     }
 
     fn drag_out(&mut self) -> Vec<Act> {
-        let Some((s, title)) = self.doc(|d| d.copy().map(|s| (s, d.title()))) else { return vec![] };
+        let Some((s, title)) = self.doc(|d| d.copy().map(|s| (s, d.title()))) else {
+            return vec![];
+        };
         let p = out_path(&title);
         if std::fs::write(&p, wav::write(&s, Depth::Own)).is_err() {
             self.hint = "Could not write the sample".into();
@@ -1493,7 +1859,11 @@ impl Logic {
 
     /// A spectral panel knob's setting in the knobs' −1 to 1 (the 0 to 1 settings stretched over it).
     fn spectral_value(ui: &AmpUi, c: AmpCtl) -> Option<f32> {
-        let (eq, bl, cl) = (ui.eq.unwrap_or_default(), ui.blur.unwrap_or_default(), ui.clean.unwrap_or_default());
+        let (eq, bl, cl) = (
+            ui.eq.unwrap_or_default(),
+            ui.blur.unwrap_or_default(),
+            ui.clean.unwrap_or_default(),
+        );
         let u = |v: f32| v * 2.0 - 1.0;
         Some(match c {
             AmpCtl::Mix if ui.eq.is_some() => u(eq.mix),
@@ -1513,7 +1883,12 @@ impl Logic {
     }
 
     fn amp_value(&self, c: AmpCtl) -> f32 {
-        if let Some(v) = self.view.amp.as_ref().and_then(|u| Self::spectral_value(u, c)) {
+        if let Some(v) = self
+            .view
+            .amp
+            .as_ref()
+            .and_then(|u| Self::spectral_value(u, c))
+        {
             return v;
         }
         let a = self.view.amp.map(|a| a.amp).unwrap_or_default();
@@ -1624,11 +1999,27 @@ impl Logic {
         match c {
             AmpCtl::Pan => {
                 let p = (v * 100.0).round() as i32;
-                if p == 0 { "Panning: centered".into() } else { format!("Panning: {}% {}", p.abs(), if p < 0 { "left" } else { "right" }) }
+                if p == 0 {
+                    "Panning: centered".into()
+                } else {
+                    format!(
+                        "Panning: {}% {}",
+                        p.abs(),
+                        if p < 0 { "left" } else { "right" }
+                    )
+                }
             }
             AmpCtl::Sep => {
                 let p = (v * 100.0).round() as i32;
-                if p == 0 { "Stereo separation: none".into() } else { format!("Stereo separation: {}% {}", p.abs(), if p < 0 { "merged" } else { "separated" }) }
+                if p == 0 {
+                    "Stereo separation: none".into()
+                } else {
+                    format!(
+                        "Stereo separation: {}% {}",
+                        p.abs(),
+                        if p < 0 { "merged" } else { "separated" }
+                    )
+                }
             }
             AmpCtl::Left | AmpCtl::Volume | AmpCtl::Right => {
                 let g = tools::fader_gain(v);
@@ -1637,40 +2028,111 @@ impl Logic {
                     AmpCtl::Right => "Right channel volume",
                     _ => "Volume",
                 };
-                format!("{name}: {:.0}%{}", g.abs() * 100.0, if g < 0.0 { " (inverted)" } else { "" })
+                format!(
+                    "{name}: {:.0}%{}",
+                    g.abs() * 100.0,
+                    if g < 0.0 { " (inverted)" } else { "" }
+                )
             }
             AmpCtl::Time if self.view.amp.is_some_and(|a| a.drum.is_some()) => {
-                format!("Length: x{:.3}", self.view.amp.and_then(|a| a.drum).unwrap_or_default().ratio())
+                format!(
+                    "Length: x{:.3}",
+                    self.view
+                        .amp
+                        .and_then(|a| a.drum)
+                        .unwrap_or_default()
+                        .ratio()
+                )
             }
             AmpCtl::Slope => {
                 let p = (v * 100.0).round() as i32;
-                if p == 0 { "Tail: a smooth fade".into() } else { format!("Tail: {}% {}", p.abs(), if p < 0 { "shorter" } else { "longer" }) }
+                if p == 0 {
+                    "Tail: a smooth fade".into()
+                } else {
+                    format!(
+                        "Tail: {}% {}",
+                        p.abs(),
+                        if p < 0 { "shorter" } else { "longer" }
+                    )
+                }
             }
             AmpCtl::Pitch | AmpCtl::Time | AmpCtl::Formant => {
                 let st = self.view.amp.and_then(|a| a.stretch).unwrap_or_default();
                 match c {
                     AmpCtl::Pitch => format!("Pitch: {:+.2} semitones", st.semitones()),
                     AmpCtl::Time => format!("Length: x{:.3}", st.ratio()),
-                    _ if st.preserve => format!("Formant: {:+.2} semitones", st.formant_semitones()),
+                    _ if st.preserve => {
+                        format!("Formant: {:+.2} semitones", st.formant_semitones())
+                    }
                     _ => "Formant: moves with the pitch (formant preservation off)".into(),
                 }
             }
             AmpCtl::Mix => format!("Mix: {:.0}% processed", (v + 1.0) * 50.0),
-            AmpCtl::Amount => format!("Amount: the blur spreads over {:.0} ms", self.view.amp.and_then(|a| a.blur).unwrap_or_default().seconds() * 1000.0),
+            AmpCtl::Amount => format!(
+                "Amount: the blur spreads over {:.0} ms",
+                self.view
+                    .amp
+                    .and_then(|a| a.blur)
+                    .unwrap_or_default()
+                    .seconds()
+                    * 1000.0
+            ),
             AmpCtl::Offset => {
                 let p = (v * 100.0).round() as i32;
-                if p == 0 { "Offset: centred on the sound".into() } else { format!("Offset: {}% {}", p.abs(), if p < 0 { "before the sound" } else { "after the sound" }) }
+                if p == 0 {
+                    "Offset: centred on the sound".into()
+                } else {
+                    format!(
+                        "Offset: {}% {}",
+                        p.abs(),
+                        if p < 0 {
+                            "before the sound"
+                        } else {
+                            "after the sound"
+                        }
+                    )
+                }
             }
-            AmpCtl::Threshold => format!("Threshold: +{:.1} dB over the noise profile", self.view.amp.and_then(|a| a.clean).unwrap_or_default().denoise.threshold_db()),
-            AmpCtl::Reduction => format!("Amount: noise down by {:.0} dB", self.view.amp.and_then(|a| a.clean).unwrap_or_default().denoise.reduction_db()),
-            AmpCtl::ClipLevel => format!("Declipper: samples over {:.0}% of the peak count as clipped", self.view.amp.and_then(|a| a.clean).unwrap_or_default().clip_ratio() * 100.0),
+            AmpCtl::Threshold => format!(
+                "Threshold: +{:.1} dB over the noise profile",
+                self.view
+                    .amp
+                    .and_then(|a| a.clean)
+                    .unwrap_or_default()
+                    .denoise
+                    .threshold_db()
+            ),
+            AmpCtl::Reduction => format!(
+                "Amount: noise down by {:.0} dB",
+                self.view
+                    .amp
+                    .and_then(|a| a.clean)
+                    .unwrap_or_default()
+                    .denoise
+                    .reduction_db()
+            ),
+            AmpCtl::ClipLevel => format!(
+                "Declipper: samples over {:.0}% of the peak count as clipped",
+                self.view
+                    .amp
+                    .and_then(|a| a.clean)
+                    .unwrap_or_default()
+                    .clip_ratio()
+                    * 100.0
+            ),
             AmpCtl::Curve => self.curve_hint(),
             AmpCtl::Sensitivity => format!("Declicker sensitivity: {:.0}%", (v + 1.0) * 50.0),
             AmpCtl::EnvA | AmpCtl::EnvB => {
-                let Some(e) = self.view.amp.and_then(|u| u.env) else { return String::new() };
+                let Some(e) = self.view.amp.and_then(|u| u.env) else {
+                    return String::new();
+                };
                 let (ca, cb) = e.tool.captions();
                 let (ta, tb) = e.texts();
-                let (cap, txt) = if c == AmpCtl::EnvA { (ca, ta) } else { (cb.unwrap_or(""), tb) };
+                let (cap, txt) = if c == AmpCtl::EnvA {
+                    (ca, ta)
+                } else {
+                    (cb.unwrap_or(""), tb)
+                };
                 let mut cap = cap.to_lowercase();
                 cap[..1].make_ascii_uppercase();
                 format!("{cap}: {txt}")
@@ -1680,37 +2142,64 @@ impl Logic {
                 p if p > 0 => format!("Mix: {p}% towards the voice alone"),
                 p => format!("Mix: {}% towards the noise alone (what is not voice)", -p),
             },
-            AmpCtl::DeverbMix => format!("Mix: {:.0}% deverbed, the rest the original", (v + 1.0) * 50.0),
+            AmpCtl::DeverbMix => format!(
+                "Mix: {:.0}% deverbed, the rest the original",
+                (v + 1.0) * 50.0
+            ),
             AmpCtl::Source => {
                 let dv = self.view.amp.and_then(|a| a.deverb).unwrap_or_default();
-                format!("Source: {} (General: music, drums; Vocal: a voice, spoken or sung)", dv.source())
+                format!(
+                    "Source: {} (General: music, drums; Vocal: a voice, spoken or sung)",
+                    dv.source()
+                )
             }
             AmpCtl::Dry => format!("Dry: x{:.2}", Reverb::gain(v)),
             AmpCtl::Wet => format!("Wet: x{:.2}", Reverb::gain(v)),
             AmpCtl::Decay => {
                 let r = self.view.amp.and_then(|a| a.reverb).unwrap_or_default();
-                format!("Decay of the default impulse: {:.2} s (to -60 dB){}", r.seconds(), if r.clip { ", unused with the clipboard's" } else { "" })
+                format!(
+                    "Decay of the default impulse: {:.2} s (to -60 dB){}",
+                    r.seconds(),
+                    if r.clip {
+                        ", unused with the clipboard's"
+                    } else {
+                        ""
+                    }
+                )
             }
             _ => view::hint(&Target::Amp(c), &view::HintCtx { when: 0, max: 0 }),
         }
     }
 
     /// Applies the open panel's tool to the range: Amp, or Time stretch / pitch shift.
-    fn apply_panel(d: &mut Doc, ui: &AmpUi, clip: Option<&Sample>, noise: Option<&Profile>) -> bool {
+    fn apply_panel(
+        d: &mut Doc,
+        ui: &AmpUi,
+        clip: Option<&Sample>,
+        noise: Option<&Profile>,
+    ) -> bool {
         if let Some(e) = ui.eq {
-            return d.tool("Equalize", |s, a, b| spectral::equalize_range(s, a, b, &ui.curve, &e));
+            return d.tool("Equalize", |s, a, b| {
+                spectral::equalize_range(s, a, b, &ui.curve, &e)
+            });
         }
         if let Some(bl) = ui.blur {
-            return d.tool("Blur", |s, a, b| spectral::blur_range(s, a, b, &ui.curve, &bl));
+            return d.tool("Blur", |s, a, b| {
+                spectral::blur_range(s, a, b, &ui.curve, &bl)
+            });
         }
         if let Some(c) = ui.clean {
             if !ui.ready(noise.is_some()) {
                 return false;
             }
-            return d.tool("Clean up", |s, a, b| spectral::clean_range(s, a, b, noise, &c));
+            return d.tool("Clean up", |s, a, b| {
+                spectral::clean_range(s, a, b, noise, &c)
+            });
         }
         if let Some(v) = ui.voice {
-            return d.tool("Vocal denoise / isolator", |s, a, b| restore::isolate_range(s, a, b, &v));
+            return d.tool("Vocal denoise / isolator", |s, a, b| {
+                restore::isolate_range(s, a, b, &v)
+            });
         }
         if let Some(dv) = ui.deverb {
             return d.tool("Deverb", |s, a, b| {
@@ -1719,10 +2208,14 @@ impl Logic {
         }
         if let Some(r) = ui.reverb {
             let impulse = match (r.clip, clip) {
-                (true, Some(c)) if c.frames() > 0 => doc::conform(c, d.sample.rate, d.sample.channels()).ch,
+                (true, Some(c)) if c.frames() > 0 => {
+                    doc::conform(c, d.sample.rate, d.sample.channels()).ch
+                }
                 _ => tools::default_impulse(d.sample.rate, d.sample.channels(), r.seconds()),
             };
-            return d.replace_range("Convolution reverb", |s, a, b| tools::reverb(s, a, b, &r, &impulse));
+            return d.replace_range("Convolution reverb", |s, a, b| {
+                tools::reverb(s, a, b, &r, &impulse)
+            });
         }
         if let Some(ds) = ui.drum {
             return d.drum_stretch(&ds);
@@ -1732,7 +2225,9 @@ impl Logic {
             return d.env_tool(e.tool.name(), |envs, k, n| envs.apply_tool(k, n, &e, r));
         }
         match ui.stretch {
-            Some(st) => d.replace_range("Time stretch / pitch shift", |s, a, b| tools::stretch(s, a, b, &st)),
+            Some(st) => d.replace_range("Time stretch / pitch shift", |s, a, b| {
+                tools::stretch(s, a, b, &st)
+            }),
             None => d.tool("Amp", |s, a, b| tools::amp(s, a, b, &ui.amp)),
         }
     }
@@ -1749,7 +2244,9 @@ impl Logic {
     }
 
     fn close_amp(&mut self, accept: bool) {
-        let Some(ui) = self.view.amp.take() else { return };
+        let Some(ui) = self.view.amp.take() else {
+            return;
+        };
         match (ui.previewing, accept) {
             (true, false) => {
                 self.doc(|d| d.undo());
@@ -1775,7 +2272,12 @@ impl Logic {
                 let (x, _) = self.view.mouse.unwrap_or((0.0, y));
                 return self.curve_down(x, y, dbl);
             }
-            AmpCtl::Smooth | AmpCtl::NoiseOnly | AmpCtl::Declip | AmpCtl::Declick | AmpCtl::Safe | AmpCtl::Mode => {
+            AmpCtl::Smooth
+            | AmpCtl::NoiseOnly
+            | AmpCtl::Declip
+            | AmpCtl::Declick
+            | AmpCtl::Safe
+            | AmpCtl::Mode => {
                 if let Some(ui) = &mut self.view.amp {
                     if let Some(e) = &mut ui.eq {
                         e.smooth = !e.smooth;
@@ -1794,7 +2296,11 @@ impl Logic {
                     }
                 }
                 // The declipper alone can start a preview: a running one stops when nothing is left to do.
-                if self.view.amp.is_some_and(|u| u.previewing && !u.ready(self.noise.is_some())) {
+                if self
+                    .view
+                    .amp
+                    .is_some_and(|u| u.previewing && !u.ready(self.noise.is_some()))
+                {
                     self.doc(|d| {
                         d.undo();
                         d.discard_redo();
@@ -1814,11 +2320,25 @@ impl Logic {
                     self.acquire_noise();
                 }
             }
-            AmpCtl::Mix | AmpCtl::Amount | AmpCtl::Offset | AmpCtl::Threshold | AmpCtl::Reduction | AmpCtl::ClipLevel | AmpCtl::Sensitivity | AmpCtl::EnvA | AmpCtl::EnvB | AmpCtl::VoiceMix | AmpCtl::DeverbMix => {
+            AmpCtl::Mix
+            | AmpCtl::Amount
+            | AmpCtl::Offset
+            | AmpCtl::Threshold
+            | AmpCtl::Reduction
+            | AmpCtl::ClipLevel
+            | AmpCtl::Sensitivity
+            | AmpCtl::EnvA
+            | AmpCtl::EnvB
+            | AmpCtl::VoiceMix
+            | AmpCtl::DeverbMix => {
                 if dbl {
                     self.reset_amp(c);
                 } else {
-                    self.drag = Some(Drag::Knob { ctl: c, y, v: self.amp_value(c) });
+                    self.drag = Some(Drag::Knob {
+                        ctl: c,
+                        y,
+                        v: self.amp_value(c),
+                    });
                 }
             }
             AmpCtl::Preview | AmpCtl::Accept if !ready => {
@@ -1858,7 +2378,8 @@ impl Logic {
                     } else if r.clip || has_clip {
                         r.clip = !r.clip;
                     } else {
-                        self.hint = "Copy an impulse response to Tesla's clipboard first (Ctrl+C)".into();
+                        self.hint =
+                            "Copy an impulse response to Tesla's clipboard first (Ctrl+C)".into();
                         return vec![Act::Repaint];
                     }
                 }
@@ -1868,15 +2389,28 @@ impl Logic {
                 if dbl {
                     self.reset_amp(c);
                 } else {
-                    self.drag = Some(Drag::Knob { ctl: c, y, v: self.amp_value(c) });
+                    self.drag = Some(Drag::Knob {
+                        ctl: c,
+                        y,
+                        v: self.amp_value(c),
+                    });
                 }
             }
-            AmpCtl::Pan | AmpCtl::Sep | AmpCtl::Pitch | AmpCtl::Time | AmpCtl::Formant | AmpCtl::Slope => {
+            AmpCtl::Pan
+            | AmpCtl::Sep
+            | AmpCtl::Pitch
+            | AmpCtl::Time
+            | AmpCtl::Formant
+            | AmpCtl::Slope => {
                 if dbl {
                     self.set_amp_value(c, 0.0);
                     self.amp_changed();
                 } else {
-                    self.drag = Some(Drag::Knob { ctl: c, y, v: self.amp_value(c) });
+                    self.drag = Some(Drag::Knob {
+                        ctl: c,
+                        y,
+                        v: self.amp_value(c),
+                    });
                 }
             }
             AmpCtl::Left | AmpCtl::Volume | AmpCtl::Right => {
@@ -1886,7 +2420,11 @@ impl Logic {
             }
             AmpCtl::Law => {
                 if let Some(ui) = &mut self.view.amp {
-                    ui.amp.law = if ui.amp.law == Law::Circular { Law::Triangular } else { Law::Circular };
+                    ui.amp.law = if ui.amp.law == Law::Circular {
+                        Law::Triangular
+                    } else {
+                        Law::Circular
+                    };
                 }
                 self.amp_changed();
             }
@@ -1902,12 +2440,18 @@ impl Logic {
                     ui.clean = ui.clean.map(|_| Clean::default());
                     ui.voice = ui.voice.map(|_| Isolate::default());
                     ui.deverb = ui.deverb.map(|_| Deverb::default());
-                    ui.curve = if ui.blur.is_some() { Curve::bell() } else { Curve::flat() };
+                    ui.curve = if ui.blur.is_some() {
+                        Curve::bell()
+                    } else {
+                        Curve::flat()
+                    };
                 }
                 self.amp_changed();
             }
             AmpCtl::Preview => {
-                let Some(ui) = self.view.amp else { return vec![] };
+                let Some(ui) = self.view.amp else {
+                    return vec![];
+                };
                 if ui.previewing {
                     self.doc(|d| d.undo());
                     self.shared.send(Play::Pause);
@@ -1917,7 +2461,11 @@ impl Logic {
                         d.range()
                     });
                     if let Some((a, b)) = r {
-                        self.shared.send(Play::Play { from: a, to: b, at: a as f64 });
+                        self.shared.send(Play::Play {
+                            from: a,
+                            to: b,
+                            at: a as f64,
+                        });
                     }
                 }
                 if ui.previewing {
@@ -1942,7 +2490,11 @@ impl Logic {
             Bt::Threshold => {
                 self.view.mark = !self.view.mark;
                 let thr = self.view.gate.unwrap_or(tools::GATE_DEFAULT);
-                self.hint = if self.view.mark { format!("Noise threshold: {}", gate_db(thr)) } else { "Noise threshold mark hidden".into() };
+                self.hint = if self.view.mark {
+                    format!("Noise threshold: {}", gate_db(thr))
+                } else {
+                    "Noise threshold mark hidden".into()
+                };
             }
             Bt::Follow => self.doc(|d| d.view.follow = !d.view.follow),
             Bt::Spectrum => self.doc(|d| d.view.spectrum = !d.view.spectrum),
@@ -2039,7 +2591,10 @@ impl Logic {
     // ------------------------------------------------------------------------------------------- menus
 
     pub fn menu(&self, req: &MenuReq) -> MenuDef<Cmd> {
-        let (d, rec) = (self.shared.doc.lock().unwrap_or_else(|e| e.into_inner()), self.shared.rec());
+        let (d, rec) = (
+            self.shared.doc.lock().unwrap_or_else(|e| e.into_inner()),
+            self.shared.rec(),
+        );
         let mut m = MenuDef::new(MenuStyle::Context);
         let item = |l: &str| MenuItem::item(l);
         let check = |l: &str, on: bool| MenuItem::item(l).mark(Mark::Check(on));
@@ -2081,10 +2636,18 @@ impl Logic {
                     m.add(item(n), Cmd::UndoTo(i + 1));
                 }
                 m.sep(Cmd::None);
-                m.add(item("Redo").shortcut("Ctrl+Y").enabled(d.can_redo()), Cmd::Redo);
+                m.add(
+                    item("Redo").shortcut("Ctrl+Y").enabled(d.can_redo()),
+                    Cmd::Redo,
+                );
             }
             MenuReq::Flag(id) => {
-                let name = d.sample.cues.iter().find(|c| c.id == *id).map_or(String::new(), |c| c.name.clone());
+                let name = d
+                    .sample
+                    .cues
+                    .iter()
+                    .find(|c| c.id == *id)
+                    .map_or(String::new(), |c| c.name.clone());
                 m.head(&name, Cmd::None);
                 m.add(item("Rename..."), Cmd::RenameCue(*id));
                 m.add(item("Delete"), Cmd::DeleteCue(*id));
@@ -2095,28 +2658,64 @@ impl Logic {
             }
             MenuReq::Slave => {
                 m.head("Slave playback to host", Cmd::None);
-                m.add(check("Ignore host selection", self.shared.ignore_host_sel.load(Ordering::Relaxed)), Cmd::IgnoreHostSel);
-                m.add(check("Ignore own selection", self.shared.ignore_own_sel.load(Ordering::Relaxed)), Cmd::IgnoreOwnSel);
+                m.add(
+                    check(
+                        "Ignore host selection",
+                        self.shared.ignore_host_sel.load(Ordering::Relaxed),
+                    ),
+                    Cmd::IgnoreHostSel,
+                );
+                m.add(
+                    check(
+                        "Ignore own selection",
+                        self.shared.ignore_own_sel.load(Ordering::Relaxed),
+                    ),
+                    Cmd::IgnoreOwnSel,
+                );
             }
             MenuReq::Slice => {
                 m = Self::slice_menu(has);
                 m.sep(Cmd::None);
-                m.add(item("Detect beats").enabled(has), Cmd::Tool(ToolCmd::DetectBeats));
+                m.add(
+                    item("Detect beats").enabled(has),
+                    Cmd::Tool(ToolCmd::DetectBeats),
+                );
             }
             MenuReq::Wave => {
                 m.add(item("Cut").shortcut("Ctrl+X").enabled(has), Cmd::Cut);
                 m.add(item("Copy").shortcut("Ctrl+C").enabled(has), Cmd::Copy);
-                m.add(item("Paste insert").shortcut("Ctrl+V"), Cmd::Paste(Paste::Insert));
-                m.add(item("Paste replace").shortcut("Alt+V"), Cmd::Paste(Paste::Replace));
-                m.add(item("Paste mix").shortcut("Shift+V"), Cmd::Paste(Paste::Mix));
-                m.add(item("Paste mix (envelope)").shortcut("Shift+Ctrl+V"), Cmd::Paste(Paste::MixEnv));
+                m.add(
+                    item("Paste insert").shortcut("Ctrl+V"),
+                    Cmd::Paste(Paste::Insert),
+                );
+                m.add(
+                    item("Paste replace").shortcut("Alt+V"),
+                    Cmd::Paste(Paste::Replace),
+                );
+                m.add(
+                    item("Paste mix").shortcut("Shift+V"),
+                    Cmd::Paste(Paste::Mix),
+                );
+                m.add(
+                    item("Paste mix (envelope)").shortcut("Shift+Ctrl+V"),
+                    Cmd::Paste(Paste::MixEnv),
+                );
                 m.sep(Cmd::None);
                 m.add(item("Delete").shortcut("Del").enabled(has), Cmd::Delete);
                 m.add(item("Trim").shortcut("Ctrl+Del").enabled(sel), Cmd::Trim);
                 m.sep(Cmd::None);
-                m.add(item("Add region...").shortcut("Alt+M").enabled(has), Cmd::AddRegion);
-                m.add(item("Add marker...").shortcut("M").enabled(has), Cmd::AddMarker);
-                m.add(item("Set loop").shortcut("Alt+L").enabled(has), Cmd::SetLoop);
+                m.add(
+                    item("Add region...").shortcut("Alt+M").enabled(has),
+                    Cmd::AddRegion,
+                );
+                m.add(
+                    item("Add marker...").shortcut("M").enabled(has),
+                    Cmd::AddMarker,
+                );
+                m.add(
+                    item("Set loop").shortcut("Alt+L").enabled(has),
+                    Cmd::SetLoop,
+                );
             }
         }
         m
@@ -2126,14 +2725,25 @@ impl Logic {
     fn slice_menu(has: bool) -> MenuDef<Cmd> {
         let mut m = MenuDef::new(MenuStyle::Context);
         for (i, n) in doc::AUTO_SLICING.iter().enumerate() {
-            m.add(MenuItem::item(n).shortcut(if i == 1 { "Alt+S" } else { "" }).enabled(has), Cmd::Tool(ToolCmd::AutoSlice(i as u8)));
+            m.add(
+                MenuItem::item(n)
+                    .shortcut(if i == 1 { "Alt+S" } else { "" })
+                    .enabled(has),
+                Cmd::Tool(ToolCmd::AutoSlice(i as u8)),
+            );
         }
         m.sep(Cmd::None);
         for (i, n) in doc::GRID_SLICING.iter().enumerate() {
-            m.add(MenuItem::item(n).enabled(has), Cmd::Tool(ToolCmd::GridSlice(i as u8)));
+            m.add(
+                MenuItem::item(n).enabled(has),
+                Cmd::Tool(ToolCmd::GridSlice(i as u8)),
+            );
         }
         m.sep(Cmd::None);
-        m.add(MenuItem::item("Send to new Lemon Slicer channel").enabled(has), Cmd::Send(AudioTo::Slicer));
+        m.add(
+            MenuItem::item("Send to new Lemon Slicer channel").enabled(has),
+            Cmd::Send(AudioTo::Slicer),
+        );
         m
     }
 
@@ -2151,43 +2761,85 @@ impl Logic {
             MenuId::File => {
                 m.add(item("New"), Cmd::New);
                 m.add(item("Load sample...").shortcut("Ctrl+O"), Cmd::Open);
-                m.add(item("Save sample as...").shortcut("Ctrl+S").enabled(has), Cmd::Save(Depth::Own));
-                m.add(item("Save sample as 24Bit .wav file...").enabled(has), Cmd::Save(Depth::Int24));
+                m.add(
+                    item("Save sample as...").shortcut("Ctrl+S").enabled(has),
+                    Cmd::Save(Depth::Own),
+                );
+                m.add(
+                    item("Save sample as 24Bit .wav file...").enabled(has),
+                    Cmd::Save(Depth::Int24),
+                );
                 m.sep(Cmd::None);
                 m.add(item("About Tesla"), Cmd::About);
             }
             MenuId::Format => {
                 m.add(item("Edit properties...").shortcut("F2"), Cmd::Properties);
                 m.head("Precision", Cmd::None);
-                m.add(radio("16Bit int", d.sample.format == Format::Int16), Cmd::Format(Format::Int16));
-                m.add(radio("32Bit float", d.sample.format == Format::Float32), Cmd::Format(Format::Float32));
+                m.add(
+                    radio("16Bit int", d.sample.format == Format::Int16),
+                    Cmd::Format(Format::Int16),
+                );
+                m.add(
+                    radio("32Bit float", d.sample.format == Format::Float32),
+                    Cmd::Format(Format::Float32),
+                );
                 m.head("Channels", Cmd::None);
                 m.add(radio("Mono", !stereo), Cmd::Channels(1));
                 m.add(radio("Stereo", stereo), Cmd::Channels(2));
             }
             MenuId::Edit => {
                 let last = d.history().first().cloned();
-                let undo = last.map_or("Undo".to_string(), |n| format!("Undo {}", n.to_lowercase()));
-                m.add(item(&undo).shortcut("Ctrl+Z").enabled(d.can_undo()), Cmd::Undo);
-                m.add(item("Redo").shortcut("Ctrl+Y").enabled(d.can_redo()), Cmd::Redo);
+                let undo =
+                    last.map_or("Undo".to_string(), |n| format!("Undo {}", n.to_lowercase()));
+                m.add(
+                    item(&undo).shortcut("Ctrl+Z").enabled(d.can_undo()),
+                    Cmd::Undo,
+                );
+                m.add(
+                    item("Redo").shortcut("Ctrl+Y").enabled(d.can_redo()),
+                    Cmd::Redo,
+                );
                 m.submenu("Undo history", self.menu_undo(d), Cmd::None);
                 m.submenu("Undo mix (envelope)", self.menu_undo_mix(d), Cmd::None);
-                m.add(check("Enable undo for large samples", v.undo_large), Cmd::UndoLarge);
+                m.add(
+                    check("Enable undo for large samples", v.undo_large),
+                    Cmd::UndoLarge,
+                );
                 m.sep(Cmd::None);
                 m.add(item("Cut").shortcut("Ctrl+X").enabled(has), Cmd::Cut);
                 m.add(item("Copy").shortcut("Ctrl+C").enabled(has), Cmd::Copy);
-                m.add(item("Paste insert").shortcut("Ctrl+V"), Cmd::Paste(Paste::Insert));
-                m.add(item("Paste replace").shortcut("Alt+V"), Cmd::Paste(Paste::Replace));
-                m.add(item("Paste mix").shortcut("Shift+V"), Cmd::Paste(Paste::Mix));
-                m.add(item("Paste mix (envelope)").shortcut("Shift+Ctrl+V"), Cmd::Paste(Paste::MixEnv));
+                m.add(
+                    item("Paste insert").shortcut("Ctrl+V"),
+                    Cmd::Paste(Paste::Insert),
+                );
+                m.add(
+                    item("Paste replace").shortcut("Alt+V"),
+                    Cmd::Paste(Paste::Replace),
+                );
+                m.add(
+                    item("Paste mix").shortcut("Shift+V"),
+                    Cmd::Paste(Paste::Mix),
+                );
+                m.add(
+                    item("Paste mix (envelope)").shortcut("Shift+Ctrl+V"),
+                    Cmd::Paste(Paste::MixEnv),
+                );
                 m.sep(Cmd::None);
                 m.add(item("Clear").shortcut("Shift+Del").enabled(has), Cmd::Clear);
                 m.add(item("Delete").shortcut("Del").enabled(has), Cmd::Delete);
                 m.add(item("Trim").shortcut("Ctrl+Del").enabled(sel), Cmd::Trim);
-                m.add(item("Delete part after loop").shortcut("Alt+Del").enabled(d.sample.looped.is_some_and(|(_, b)| b + 1 < d.frames())), Cmd::DeleteAfterLoop);
+                m.add(
+                    item("Delete part after loop")
+                        .shortcut("Alt+Del")
+                        .enabled(d.sample.looped.is_some_and(|(_, b)| b + 1 < d.frames())),
+                    Cmd::DeleteAfterLoop,
+                );
                 m.add(item("Insert silence").shortcut("Ins"), Cmd::InsertSilence);
                 m.sep(Cmd::None);
-                m.add(check("Click-free (smooth) editing", v.clickfree).shortcut("C"), Cmd::ClickFree);
+                m.add(
+                    check("Click-free (smooth) editing", v.clickfree).shortcut("C"),
+                    Cmd::ClickFree,
+                );
             }
             MenuId::Tools => {
                 let t = |m: &mut MenuDef<Cmd>, l: &str, k: &str, c: ToolCmd, on: bool| {
@@ -2197,21 +2849,93 @@ impl Logic {
                 // envelope is drawn.
                 let envm = has && d.env_shown().is_some();
                 m.head("Envelope", Cmd::None);
-                t(&mut m, "Cancel all envelopes", "Alt+E", ToolCmd::CancelEnvelopes, envm && d.env != env::Envs::default());
-                t(&mut m, "Add points at selection", "P", ToolCmd::PointsAtSelection, envm && sel);
-                t(&mut m, "Add points at regions", "", ToolCmd::PointsAtRegions, envm && regions);
+                t(
+                    &mut m,
+                    "Cancel all envelopes",
+                    "Alt+E",
+                    ToolCmd::CancelEnvelopes,
+                    envm && d.env != env::Envs::default(),
+                );
+                t(
+                    &mut m,
+                    "Add points at selection",
+                    "P",
+                    ToolCmd::PointsAtSelection,
+                    envm && sel,
+                );
+                t(
+                    &mut m,
+                    "Add points at regions",
+                    "",
+                    ToolCmd::PointsAtRegions,
+                    envm && regions,
+                );
                 t(&mut m, "Flip vertically", "", ToolCmd::FlipEnvelope, envm);
-                t(&mut m, "Scale levels...", "", ToolCmd::EnvDialog(EnvTool::Scale), envm);
-                t(&mut m, "Normalize levels", "", ToolCmd::NormalizeEnvelope, envm && d.env_shown().is_some_and(|k| !d.env.is_flat(k)));
-                t(&mut m, "Decimate points...", "", ToolCmd::EnvDialog(EnvTool::Decimate), envm);
-                t(&mut m, "Filter...", "", ToolCmd::EnvDialog(EnvTool::Filter), envm);
-                t(&mut m, "Smooth up...", "", ToolCmd::EnvDialog(EnvTool::SmoothUp), envm);
-                t(&mut m, "Turn all points smooth", "", ToolCmd::SmoothPoints, envm);
-                t(&mut m, "Create sequence...", "", ToolCmd::EnvDialog(EnvTool::Sequence), envm);
+                t(
+                    &mut m,
+                    "Scale levels...",
+                    "",
+                    ToolCmd::EnvDialog(EnvTool::Scale),
+                    envm,
+                );
+                t(
+                    &mut m,
+                    "Normalize levels",
+                    "",
+                    ToolCmd::NormalizeEnvelope,
+                    envm && d.env_shown().is_some_and(|k| !d.env.is_flat(k)),
+                );
+                t(
+                    &mut m,
+                    "Decimate points...",
+                    "",
+                    ToolCmd::EnvDialog(EnvTool::Decimate),
+                    envm,
+                );
+                t(
+                    &mut m,
+                    "Filter...",
+                    "",
+                    ToolCmd::EnvDialog(EnvTool::Filter),
+                    envm,
+                );
+                t(
+                    &mut m,
+                    "Smooth up...",
+                    "",
+                    ToolCmd::EnvDialog(EnvTool::SmoothUp),
+                    envm,
+                );
+                t(
+                    &mut m,
+                    "Turn all points smooth",
+                    "",
+                    ToolCmd::SmoothPoints,
+                    envm,
+                );
+                t(
+                    &mut m,
+                    "Create sequence...",
+                    "",
+                    ToolCmd::EnvDialog(EnvTool::Sequence),
+                    envm,
+                );
                 m.head("Amp", Cmd::None);
-                t(&mut m, "Mixdown amp envelopes", "Ctrl+E", ToolCmd::Mixdown, has && !d.env.amp_flat());
+                t(
+                    &mut m,
+                    "Mixdown amp envelopes",
+                    "Ctrl+E",
+                    ToolCmd::Mixdown,
+                    has && !d.env.amp_flat(),
+                );
                 t(&mut m, "Amp...", "Alt+A", ToolCmd::Amp, has);
-                t(&mut m, "Reverse polarity", "", ToolCmd::ReversePolarity, has);
+                t(
+                    &mut m,
+                    "Reverse polarity",
+                    "",
+                    ToolCmd::ReversePolarity,
+                    has,
+                );
                 t(&mut m, "Normalize", "Ctrl+N", ToolCmd::Normalize, has);
                 t(&mut m, "Fade in", "Ctrl+F", ToolCmd::FadeIn, has);
                 t(&mut m, "Fade out", "Alt+F", ToolCmd::FadeOut, has);
@@ -2221,54 +2945,184 @@ impl Logic {
                 t(&mut m, "Center", "", ToolCmd::Center, has);
                 m.head("Time", Cmd::None);
                 t(&mut m, "Reverse", "Alt+Left", ToolCmd::Reverse, has);
-                t(&mut m, "Time stretch / pitch shift...", "Alt+T", ToolCmd::Stretch, has);
-                t(&mut m, "Drum(loop) stretch...", "Ctrl+T", ToolCmd::DrumStretch, has);
+                t(
+                    &mut m,
+                    "Time stretch / pitch shift...",
+                    "Alt+T",
+                    ToolCmd::Stretch,
+                    has,
+                );
+                t(
+                    &mut m,
+                    "Drum(loop) stretch...",
+                    "Ctrl+T",
+                    ToolCmd::DrumStretch,
+                    has,
+                );
                 t(&mut m, "Scratch (envelope)", "", ToolCmd::Scratch, has);
                 m.head("Channels", Cmd::None);
                 t(&mut m, "Swap channels", "", ToolCmd::Swap, has && stereo);
-                t(&mut m, "Convert left channel to mono", "", ToolCmd::LeftToMono, has && stereo);
-                t(&mut m, "Convert right channel to mono", "", ToolCmd::RightToMono, has && stereo);
-                t(&mut m, "Convert mono signal to mono format", "", ToolCmd::MonoSignal, has && stereo);
+                t(
+                    &mut m,
+                    "Convert left channel to mono",
+                    "",
+                    ToolCmd::LeftToMono,
+                    has && stereo,
+                );
+                t(
+                    &mut m,
+                    "Convert right channel to mono",
+                    "",
+                    ToolCmd::RightToMono,
+                    has && stereo,
+                );
+                t(
+                    &mut m,
+                    "Convert mono signal to mono format",
+                    "",
+                    ToolCmd::MonoSignal,
+                    has && stereo,
+                );
                 m.add(MenuItem::Column, Cmd::None);
                 m.head("Synthesis", Cmd::None);
                 t(&mut m, "Generate noise", "", ToolCmd::Noise, has);
                 m.head("Noise gating", Cmd::None);
-                t(&mut m, "Acquire noise threshold", "Alt+N", ToolCmd::AcquireThreshold, has);
+                t(
+                    &mut m,
+                    "Acquire noise threshold",
+                    "Alt+N",
+                    ToolCmd::AcquireThreshold,
+                    has,
+                );
                 t(&mut m, "Gate noise", "", ToolCmd::GateNoise, has);
                 t(&mut m, "Trim side noise", "", ToolCmd::TrimSideNoise, has);
-                t(&mut m, "Trim all noise & slice up", "", ToolCmd::TrimAllNoise, has);
+                t(
+                    &mut m,
+                    "Trim all noise & slice up",
+                    "",
+                    ToolCmd::TrimAllNoise,
+                    has,
+                );
                 m.head("Spectral", Cmd::None);
-                t(&mut m, "Convolution reverb...", "Ctrl+R", ToolCmd::Reverb, has);
+                t(
+                    &mut m,
+                    "Convolution reverb...",
+                    "Ctrl+R",
+                    ToolCmd::Reverb,
+                    has,
+                );
                 t(&mut m, "Blur...", "Ctrl+B", ToolCmd::Blur, has);
                 t(&mut m, "Equalize...", "Ctrl+Q", ToolCmd::Equalize, has);
-                t(&mut m, "Acquire noise profile", "Alt+U", ToolCmd::AcquireNoise, has);
-                t(&mut m, "Clean up (denoise)...", "Ctrl+U", ToolCmd::CleanUp, has);
-                t(&mut m, "Vocal denoise / isolator...", "", ToolCmd::VocalIsolate, has);
+                t(
+                    &mut m,
+                    "Acquire noise profile",
+                    "Alt+U",
+                    ToolCmd::AcquireNoise,
+                    has,
+                );
+                t(
+                    &mut m,
+                    "Clean up (denoise)...",
+                    "Ctrl+U",
+                    ToolCmd::CleanUp,
+                    has,
+                );
+                t(
+                    &mut m,
+                    "Vocal denoise / isolator...",
+                    "",
+                    ToolCmd::VocalIsolate,
+                    has,
+                );
                 t(&mut m, "Deverb...", "", ToolCmd::Deverb, has);
                 m.head("Regions", Cmd::None);
-                t(&mut m, "Normalize all regions", "", ToolCmd::NormalizeRegions, regions);
-                t(&mut m, "Declick in all regions", "", ToolCmd::DeclickInRegions, regions);
-                t(&mut m, "Declick out all regions", "", ToolCmd::DeclickOutRegions, regions);
+                t(
+                    &mut m,
+                    "Normalize all regions",
+                    "",
+                    ToolCmd::NormalizeRegions,
+                    regions,
+                );
+                t(
+                    &mut m,
+                    "Declick in all regions",
+                    "",
+                    ToolCmd::DeclickInRegions,
+                    regions,
+                );
+                t(
+                    &mut m,
+                    "Declick out all regions",
+                    "",
+                    ToolCmd::DeclickOutRegions,
+                    regions,
+                );
                 m.head("Analysis", Cmd::None);
-                t(&mut m, "Convert to score and dump to piano roll", "", ToolCmd::Score, has);
+                t(
+                    &mut m,
+                    "Convert to score and dump to piano roll",
+                    "",
+                    ToolCmd::Score,
+                    has,
+                );
                 m.head("Sequencing", Cmd::None);
-                m.add(item("Send to arranger as audio clip").shortcut("Shift+C").enabled(has), Cmd::Send(AudioTo::Playlist));
-                m.add(item("Send to selected channel").enabled(has), Cmd::Send(AudioTo::Channel));
-                m.add(item("Send to new Lemon Slicer channel").enabled(has), Cmd::Send(AudioTo::Slicer));
+                m.add(
+                    item("Send to arranger as audio clip")
+                        .shortcut("Shift+C")
+                        .enabled(has),
+                    Cmd::Send(AudioTo::Playlist),
+                );
+                m.add(
+                    item("Send to selected channel").enabled(has),
+                    Cmd::Send(AudioTo::Channel),
+                );
+                m.add(
+                    item("Send to new Lemon Slicer channel").enabled(has),
+                    Cmd::Send(AudioTo::Slicer),
+                );
             }
             MenuId::Regions => {
-                m.add(item("Add region...").shortcut("Alt+M").enabled(has), Cmd::AddRegion);
-                m.add(item("Add marker...").shortcut("M").enabled(has), Cmd::AddMarker);
-                m.add(item("Set loop").shortcut("Alt+L").enabled(has), Cmd::SetLoop);
-                m.add(item("Remove loop").enabled(d.sample.looped.is_some()), Cmd::ClearLoop);
+                m.add(
+                    item("Add region...").shortcut("Alt+M").enabled(has),
+                    Cmd::AddRegion,
+                );
+                m.add(
+                    item("Add marker...").shortcut("M").enabled(has),
+                    Cmd::AddMarker,
+                );
+                m.add(
+                    item("Set loop").shortcut("Alt+L").enabled(has),
+                    Cmd::SetLoop,
+                );
+                m.add(
+                    item("Remove loop").enabled(d.sample.looped.is_some()),
+                    Cmd::ClearLoop,
+                );
                 m.add(item("Set first downbeat").enabled(has), Cmd::SetDownbeat);
-                m.add(item("Delete").shortcut("Shift+Ctrl+Del").enabled(d.cue_at(d.insert_at()).is_some()), Cmd::DeleteCueHere);
-                m.add(item("Auto rename all").enabled(!d.sample.cues.is_empty()), Cmd::AutoRename);
+                m.add(
+                    item("Delete")
+                        .shortcut("Shift+Ctrl+Del")
+                        .enabled(d.cue_at(d.insert_at()).is_some()),
+                    Cmd::DeleteCueHere,
+                );
+                m.add(
+                    item("Auto rename all").enabled(!d.sample.cues.is_empty()),
+                    Cmd::AutoRename,
+                );
                 m.head("Detection", Cmd::None);
                 m.submenu("Auto-slice", Self::slice_menu(has), Cmd::None);
-                m.add(item("Detect beats").enabled(has), Cmd::Tool(ToolCmd::DetectBeats));
-                m.add(item("Detect pitch regions").enabled(has), Cmd::Tool(ToolCmd::DetectPitch));
-                m.add(item("Zero-cross check all regions").enabled(regions), Cmd::Tool(ToolCmd::ZeroCross));
+                m.add(
+                    item("Detect beats").enabled(has),
+                    Cmd::Tool(ToolCmd::DetectBeats),
+                );
+                m.add(
+                    item("Detect pitch regions").enabled(has),
+                    Cmd::Tool(ToolCmd::DetectPitch),
+                );
+                m.add(
+                    item("Zero-cross check all regions").enabled(regions),
+                    Cmd::Tool(ToolCmd::ZeroCross),
+                );
                 m.sep(Cmd::None);
                 m.add(check("Freeze all", v.freeze), Cmd::Freeze);
             }
@@ -2278,7 +3132,10 @@ impl Logic {
                 let mut ds = MenuDef::new(MenuStyle::Context);
                 ds.head("Spectrum precision", Cmd::None);
                 for (i, b) in state::BANDS.iter().enumerate() {
-                    ds.add(radio(&format!("{b} bands"), v.bands == i as u8), Cmd::Bands(i as u8));
+                    ds.add(
+                        radio(&format!("{b} bands"), v.bands == i as u8),
+                        Cmd::Bands(i as u8),
+                    );
                 }
                 ds.add(MenuItem::Column, Cmd::None);
                 ds.head("Spectrum gradient", Cmd::None);
@@ -2291,32 +3148,88 @@ impl Logic {
                 m.add(check("Loop", v.looped), Cmd::LoopView);
                 m.head("Time", Cmd::None);
                 let mut tf = MenuDef::new(MenuStyle::Context);
-                for (i, n) in ["Samples", "Minute : Second : Millisecond", "Bar : Beat : Tick", "Auto"].iter().enumerate() {
+                for (i, n) in [
+                    "Samples",
+                    "Minute : Second : Millisecond",
+                    "Bar : Beat : Tick",
+                    "Auto",
+                ]
+                .iter()
+                .enumerate()
+                {
                     tf.add(radio(n, v.time == i as u8), Cmd::Time(i as u8));
                 }
                 m.submenu("Time format", tf, Cmd::None);
             }
             MenuId::Snap => {
-                for (i, n) in ["Snap to grid", "Snap to regions", "Snap to samples", "Snap to zero-crossing"].iter().enumerate() {
-                    m.add(radio(n, v.snap == i as u8).shortcut(&format!("{}", i + 1)), Cmd::Snap(i as u8));
+                for (i, n) in [
+                    "Snap to grid",
+                    "Snap to regions",
+                    "Snap to samples",
+                    "Snap to zero-crossing",
+                ]
+                .iter()
+                .enumerate()
+                {
+                    m.add(
+                        radio(n, v.snap == i as u8).shortcut(&format!("{}", i + 1)),
+                        Cmd::Snap(i as u8),
+                    );
                 }
             }
             MenuId::Select => {
                 m.add(item("Deselect").shortcut("Up").enabled(sel), Cmd::Deselect);
-                m.add(item("Select before current selection").enabled(d.sel.is_some_and(|(a, _)| a > 0)), Cmd::SelectBefore);
-                m.add(item("Select after current selection").enabled(d.sel.is_some_and(|(_, b)| b + 1 < d.frames())), Cmd::SelectAfter);
-                m.add(item("Select zoomed part").shortcut("Ctrl+A").enabled(has), Cmd::SelectZoomed);
+                m.add(
+                    item("Select before current selection")
+                        .enabled(d.sel.is_some_and(|(a, _)| a > 0)),
+                    Cmd::SelectBefore,
+                );
+                m.add(
+                    item("Select after current selection")
+                        .enabled(d.sel.is_some_and(|(_, b)| b + 1 < d.frames())),
+                    Cmd::SelectAfter,
+                );
+                m.add(
+                    item("Select zoomed part").shortcut("Ctrl+A").enabled(has),
+                    Cmd::SelectZoomed,
+                );
                 m.add(item("Select all").enabled(has), Cmd::SelectAll);
-                m.add(item("Select previous region").shortcut("Left").enabled(regions), Cmd::SelectRegion(-1));
-                m.add(item("Select next region").shortcut("Right").enabled(regions), Cmd::SelectRegion(1));
+                m.add(
+                    item("Select previous region")
+                        .shortcut("Left")
+                        .enabled(regions),
+                    Cmd::SelectRegion(-1),
+                );
+                m.add(
+                    item("Select next region")
+                        .shortcut("Right")
+                        .enabled(regions),
+                    Cmd::SelectRegion(1),
+                );
             }
             MenuId::Zoom => {
                 m.add(item("Zoom in").shortcut("PgUp").enabled(has), Cmd::ZoomIn);
                 m.add(item("Zoom out").shortcut("PgDn").enabled(has), Cmd::ZoomOut);
-                m.add(item("Zoom out full").shortcut("Home").enabled(has), Cmd::ZoomFull);
-                m.add(item("Zoom on selection").shortcut("End").enabled(sel), Cmd::ZoomSel);
-                m.add(item("Zoom on left of selection").shortcut("Ctrl+Left").enabled(sel), Cmd::ZoomLeft);
-                m.add(item("Zoom on right of selection").shortcut("Ctrl+Right").enabled(sel), Cmd::ZoomRight);
+                m.add(
+                    item("Zoom out full").shortcut("Home").enabled(has),
+                    Cmd::ZoomFull,
+                );
+                m.add(
+                    item("Zoom on selection").shortcut("End").enabled(sel),
+                    Cmd::ZoomSel,
+                );
+                m.add(
+                    item("Zoom on left of selection")
+                        .shortcut("Ctrl+Left")
+                        .enabled(sel),
+                    Cmd::ZoomLeft,
+                );
+                m.add(
+                    item("Zoom on right of selection")
+                        .shortcut("Ctrl+Right")
+                        .enabled(sel),
+                    Cmd::ZoomRight,
+                );
             }
             MenuId::Options => {}
         }
@@ -2327,7 +3240,10 @@ impl Logic {
         let mut m = MenuDef::new(MenuStyle::Context);
         let h = d.history();
         if h.is_empty() {
-            m.add(MenuItem::item("(nothing to undo)").enabled(false), Cmd::None);
+            m.add(
+                MenuItem::item("(nothing to undo)").enabled(false),
+                Cmd::None,
+            );
         }
         for (i, n) in h.iter().enumerate().take(32) {
             m.add(MenuItem::item(n), Cmd::UndoTo(i + 1));
@@ -2341,10 +3257,16 @@ impl Logic {
         let mut m = MenuDef::new(MenuStyle::Context);
         let h = d.history();
         if h.is_empty() {
-            m.add(MenuItem::item("(nothing to undo)").enabled(false), Cmd::None);
+            m.add(
+                MenuItem::item("(nothing to undo)").enabled(false),
+                Cmd::None,
+            );
         }
         for (i, n) in h.iter().enumerate().take(32) {
-            m.add(MenuItem::item(n).enabled(d.can_undo_mix(i + 1)), Cmd::UndoMix(i + 1));
+            m.add(
+                MenuItem::item(n).enabled(d.can_undo_mix(i + 1)),
+                Cmd::UndoMix(i + 1),
+            );
         }
         m
     }
@@ -2381,11 +3303,20 @@ impl Logic {
             }
             Cmd::UndoTo(n) => self.doc(|d| d.undo_to(n)),
             Cmd::UndoMix(n) => {
-                let name = self.doc(|d| d.history().get(n.saturating_sub(1)).cloned().unwrap_or_default());
+                let name = self.doc(|d| {
+                    d.history()
+                        .get(n.saturating_sub(1))
+                        .cloned()
+                        .unwrap_or_default()
+                });
                 self.hint = if self.doc(|d| d.undo_mix(n)) {
-                    format!("Undo mix (envelope): back before \"{name}\" by the all-purpose envelope (top: undone, bottom: kept)")
+                    format!(
+                        "Undo mix (envelope): back before \"{name}\" by the all-purpose envelope (top: undone, bottom: kept)"
+                    )
                 } else {
-                    format!("Undo mix (envelope): the sample before \"{name}\" has another length; use Undo history")
+                    format!(
+                        "Undo mix (envelope): the sample before \"{name}\" has another length; use Undo history"
+                    )
                 };
             }
             Cmd::UndoLarge => self.doc(|d| d.view.undo_large = !d.view.undo_large),
@@ -2394,7 +3325,11 @@ impl Logic {
                 if let Some(c) = c {
                     acts.push(Act::Clipboard(wav::write(&c, Depth::Own)));
                     self.clip = Some(c);
-                    self.hint = if cmd == Cmd::Cut { "Cut to the clipboard".into() } else { "Copied to the clipboard".into() };
+                    self.hint = if cmd == Cmd::Cut {
+                        "Cut to the clipboard".into()
+                    } else {
+                        "Copied to the clipboard".into()
+                    };
                 }
             }
             Cmd::Paste(mode) => acts.push(Act::Paste(mode)),
@@ -2445,7 +3380,9 @@ impl Logic {
             }
             Cmd::SetDownbeat => {
                 if let Some(at) = self.doc(|d| d.set_downbeat().then_some(d.sample.downbeat)) {
-                    let t = self.doc(|d| view::time_text(state::TIME_MSM, at as f64, d.sample.rate, 0.0, 1.0));
+                    let t = self.doc(|d| {
+                        view::time_text(state::TIME_MSM, at as f64, d.sample.rate, 0.0, 1.0)
+                    });
                     self.hint = format!("First downbeat at {t}: bar 1 starts here");
                 }
             }
@@ -2484,7 +3421,10 @@ impl Logic {
                 let (s, p) = view::span(d, d.frames(), w);
                 let n = d.frames();
                 if n > 0 {
-                    d.select(s as usize, ((s + p * w as f64) as usize).min(n).saturating_sub(1));
+                    d.select(
+                        s as usize,
+                        ((s + p * w as f64) as usize).min(n).saturating_sub(1),
+                    );
                 }
             }),
             Cmd::SelectAll => self.doc(|d| {
@@ -2524,10 +3464,27 @@ impl Logic {
 
     pub fn prompt_text(&self, p: &Prompt) -> String {
         self.doc(|d| match p {
-            Prompt::Marker => format!("Marker {}", d.sample.cues.iter().filter(|c| !c.is_region()).count() + 1),
-            Prompt::Region => format!("Region {}", d.sample.cues.iter().filter(|c| c.is_region()).count() + 1),
-            Prompt::Rename(id) => d.sample.cues.iter().find(|c| c.id == *id).map_or(String::new(), |c| c.name.clone()),
-            Prompt::Tempo => if d.sample.tempo > 0.0 { format!("{}", d.sample.tempo) } else { String::new() },
+            Prompt::Marker => format!(
+                "Marker {}",
+                d.sample.cues.iter().filter(|c| !c.is_region()).count() + 1
+            ),
+            Prompt::Region => format!(
+                "Region {}",
+                d.sample.cues.iter().filter(|c| c.is_region()).count() + 1
+            ),
+            Prompt::Rename(id) => d
+                .sample
+                .cues
+                .iter()
+                .find(|c| c.id == *id)
+                .map_or(String::new(), |c| c.name.clone()),
+            Prompt::Tempo => {
+                if d.sample.tempo > 0.0 {
+                    format!("{}", d.sample.tempo)
+                } else {
+                    String::new()
+                }
+            }
         })
     }
 
@@ -2544,7 +3501,15 @@ impl Logic {
                 self.doc(|d| d.rename_cue(*id, t));
             }
             Prompt::Tempo => {
-                let v = if t.is_empty() { Some(0.0) } else { t.trim_end_matches("bpm").trim().replace(',', ".").parse::<f32>().ok() };
+                let v = if t.is_empty() {
+                    Some(0.0)
+                } else {
+                    t.trim_end_matches("bpm")
+                        .trim()
+                        .replace(',', ".")
+                        .parse::<f32>()
+                        .ok()
+                };
                 match v {
                     Some(v) if (0.0..=999.0).contains(&v) => {
                         self.doc(|d| {
@@ -2567,7 +3532,12 @@ impl Logic {
         match load_file(path) {
             Ok(s) => {
                 self.doc(|d| d.load(s, path));
-                self.hint = format!("Loaded {}", Path::new(path).file_name().map_or(path.into(), |f| f.to_string_lossy()));
+                self.hint = format!(
+                    "Loaded {}",
+                    Path::new(path)
+                        .file_name()
+                        .map_or(path.into(), |f| f.to_string_lossy())
+                );
             }
             Err(e) => self.hint = format!("Could not load the file: {e}"),
         }
@@ -2583,7 +3553,12 @@ impl Logic {
         match os_plugkit::save_file(Path::new(&path), wav::write(&s, depth)) {
             Ok(()) => {
                 self.doc(|d| d.path = path.clone());
-                self.hint = format!("Saved {}", Path::new(&path).file_name().map_or(path.clone().into(), |f| f.to_string_lossy()));
+                self.hint = format!(
+                    "Saved {}",
+                    Path::new(&path)
+                        .file_name()
+                        .map_or(path.clone().into(), |f| f.to_string_lossy())
+                );
             }
             Err(e) => self.hint = format!("Could not save: {e}"),
         }
@@ -2596,7 +3571,9 @@ impl Logic {
 
     /// Pastes WAV bytes from the system clipboard, or the editor's own clipboard without them.
     pub fn paste(&mut self, bytes: Option<Vec<u8>>, mode: Paste) {
-        let clip = bytes.and_then(|b| wav::read(&b).ok()).or_else(|| self.clip.clone());
+        let clip = bytes
+            .and_then(|b| wav::read(&b).ok())
+            .or_else(|| self.clip.clone());
         match clip {
             Some(c) => {
                 let ok = self.doc(|d| {
@@ -2628,7 +3605,10 @@ impl Logic {
     /// The host took (true) or didn't take the notes of Convert to score.
     pub fn scored(&mut self, ok: bool, n: usize) {
         self.hint = if ok {
-            format!("Convert to score: {n} note{} in the selected channel's piano roll", if n == 1 { "" } else { "s" })
+            format!(
+                "Convert to score: {n} note{} in the selected channel's piano roll",
+                if n == 1 { "" } else { "s" }
+            )
         } else {
             "Convert to score needs Lemon Studio".into()
         };
@@ -2695,20 +3675,49 @@ impl Logic {
             self.take_ver = u64::MAX;
         }
         let rec = sh.rec();
-        let doc_part = || Part { ch: d.sample.ch.iter().map(|c| c.as_slice()).collect(), peaks: &self.peaks, at: 0 };
-        let take_part = |at| Part { ch: vec![take.l.as_slice(), take.r.as_slice()], peaks: &self.take_peaks, at };
+        let doc_part = || Part {
+            ch: d.sample.ch.iter().map(|c| c.as_slice()).collect(),
+            peaks: &self.peaks,
+            at: 0,
+        };
+        let take_part = |at| Part {
+            ch: vec![take.l.as_slice(), take.r.as_slice()],
+            peaks: &self.take_peaks,
+            at,
+        };
         let shown = if live && (!rec.append || d.sample.is_empty()) {
-            Shown { parts: vec![take_part(0)], rate: take.rate.max(1), channels: 2 }
+            Shown {
+                parts: vec![take_part(0)],
+                rate: take.rate.max(1),
+                channels: 2,
+            }
         } else if live {
-            Shown { parts: vec![doc_part(), take_part(d.frames())], rate: d.sample.rate, channels: d.sample.channels() }
+            Shown {
+                parts: vec![doc_part(), take_part(d.frames())],
+                rate: d.sample.rate,
+                channels: d.sample.channels(),
+            }
         } else {
-            Shown { parts: vec![doc_part()], rate: d.sample.rate, channels: d.sample.channels() }
+            Shown {
+                parts: vec![doc_part()],
+                rate: d.sample.rate,
+                channels: d.sample.channels(),
+            }
         };
         let spectrum = if d.view.spectrum && shown.frames() > 0 {
             let n = shown.frames();
             let (start, per_px) = view::span(&d, n, lane.w);
             let (sw, sh_) = (lane.w.max(1.0) as usize, lane.h.max(1.0) as usize);
-            let key = (d.version, if live { tv } else { 0 }, start.to_bits(), per_px.to_bits(), sw, sh_, d.view.bands, d.view.gradient);
+            let key = (
+                d.version,
+                if live { tv } else { 0 },
+                start.to_bits(),
+                per_px.to_bits(),
+                sw,
+                sh_,
+                d.view.bands,
+                d.view.gradient,
+            );
             if self.spectrum_key != Some(key) {
                 let chans = shown.channels;
                 let at = |i: isize| -> f32 {
@@ -2718,7 +3727,16 @@ impl Logic {
                     (0..chans).map(|c| shown.at(c, i as usize)).sum::<f32>() / chans as f32
                 };
                 let bands = state::BANDS[(d.view.bands as usize).min(state::BANDS.len() - 1)];
-                self.spectrum = crate::spectrum::render(&at, n, start, per_px, sw, sh_, bands, d.view.gradient as usize);
+                self.spectrum = crate::spectrum::render(
+                    &at,
+                    n,
+                    start,
+                    per_px,
+                    sw,
+                    sh_,
+                    bands,
+                    d.view.gradient as usize,
+                );
                 self.spectrum_key = Some(key);
             }
             Some((sw, sh_, self.spectrum.as_slice()))
@@ -2727,7 +3745,11 @@ impl Logic {
         };
         // FREE: what the For limit leaves of the recording, while armed. Before the take has its rate (the first drain
         // sets it), the host's rate it will take.
-        let rate = if take.rate > 0 { take.rate } else { sh.host_rate.load(Ordering::Relaxed).max(1) };
+        let rate = if take.rate > 0 {
+            take.rate
+        } else {
+            sh.host_rate.load(Ordering::Relaxed).max(1)
+        };
         let free = match crate::rec::Recorder::limit_frames(rec.max, rate) {
             u64::MAX => "-".to_string(),
             _ if !rec.armed => "-".to_string(),
@@ -2763,7 +3785,10 @@ impl Logic {
 }
 
 fn about() -> String {
-    format!("Tesla {}: Lemon Studio's audio editor and recorder", env!("CARGO_PKG_VERSION"))
+    format!(
+        "Tesla {}: Lemon Studio's audio editor and recorder",
+        env!("CARGO_PKG_VERSION")
+    )
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -2773,8 +3798,8 @@ fn about() -> String {
 mod win32 {
     use std::ffi::c_void;
     use std::path::Path;
-    use std::sync::atomic::{AtomicIsize, Ordering};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicIsize, Ordering};
 
     use nih_plug::prelude::GuiContext;
     use os_plugkit::win as pw;
@@ -2782,13 +3807,22 @@ mod win32 {
     use os_ui::Canvas;
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
     use windows_sys::Win32::Graphics::Gdi::InvalidateRect;
-    use windows_sys::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData};
+    use windows_sys::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
+    };
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE};
+    use windows_sys::Win32::System::Memory::{
+        GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
+    };
     use windows_sys::Win32::System::Ole::CF_WAVE;
-    use windows_sys::Win32::UI::Controls::Dialogs::{GetOpenFileNameW, GetSaveFileNameW, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT, OPENFILENAMEW};
+    use windows_sys::Win32::UI::Controls::Dialogs::{
+        GetOpenFileNameW, GetSaveFileNameW, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR,
+        OFN_OVERWRITEPROMPT, OPENFILENAMEW,
+    };
     use windows_sys::Win32::UI::Controls::WM_MOUSELEAVE;
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+    };
     use windows_sys::Win32::UI::Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, HDROP};
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -2835,7 +3869,13 @@ mod win32 {
         (v as f32 * scale).round() as u32
     }
 
-    pub fn open(parent: *mut c_void, scale: f32, params: Arc<TeslaParams>, ctx: Arc<dyn GuiContext>, slot: Arc<AtomicIsize>) -> Handle {
+    pub fn open(
+        parent: *mut c_void,
+        scale: f32,
+        params: Arc<TeslaParams>,
+        ctx: Arc<dyn GuiContext>,
+        slot: Arc<AtomicIsize>,
+    ) -> Handle {
         let scale = if scale > 0.0 { scale } else { 1.0 };
         let logic = Logic::new(params.clone());
         let (w, h) = logic.size();
@@ -2881,7 +3921,11 @@ mod win32 {
 
     unsafe fn state(hwnd: HWND) -> Option<&'static mut Win> {
         let p = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut Win;
-        if p.is_null() { None } else { Some(unsafe { &mut *p }) }
+        if p.is_null() {
+            None
+        } else {
+            Some(unsafe { &mut *p })
+        }
     }
 
     unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -2902,7 +3946,9 @@ mod win32 {
                 }
                 return DefWindowProcW(hwnd, msg, wp, lp);
             }
-            let Some(w) = state(hwnd) else { return DefWindowProcW(hwnd, msg, wp, lp) };
+            let Some(w) = state(hwnd) else {
+                return DefWindowProcW(hwnd, msg, wp, lp);
+            };
             if msg == os_hostlink::message() {
                 return w.host_link(wp, lp);
             }
@@ -2918,7 +3964,8 @@ mod win32 {
                 }
                 // Arrow keys, Delete and the rest come here rather than to the host's dialog handling.
                 WM_GETDLGCODE => DLGC_WANTALLKEYS as LRESULT,
-                WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN | WM_RBUTTONDBLCLK | WM_MBUTTONDOWN => {
+                WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN | WM_RBUTTONDBLCLK
+                | WM_MBUTTONDOWN => {
                     SetFocus(hwnd);
                     let (x, y) = w.mouse(lp);
                     let btn = match msg {
@@ -2935,7 +3982,12 @@ mod win32 {
                 }
                 WM_MOUSEMOVE => {
                     if !w.tracking {
-                        let mut tme = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
+                        let mut tme = TRACKMOUSEEVENT {
+                            cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                            dwFlags: TME_LEAVE,
+                            hwndTrack: hwnd,
+                            dwHoverTime: 0,
+                        };
                         TrackMouseEvent(&mut tme);
                         w.tracking = true;
                     }
@@ -2969,7 +4021,10 @@ mod win32 {
                     let mut r: RECT = std::mem::zeroed();
                     GetWindowRect(hwnd, &mut r);
                     let (sx, sy) = pw::xy(lp);
-                    let (x, y) = ((sx - r.left) as f32 / w.scale, (sy - r.top) as f32 / w.scale);
+                    let (x, y) = (
+                        (sx - r.left) as f32 / w.scale,
+                        (sy - r.top) as f32 / w.scale,
+                    );
                     let notches = ((wp >> 16) & 0xffff) as u16 as i16 as f32 / 120.0;
                     let acts = w.logic.wheel(x, y, notches, mods());
                     w.run(acts);
@@ -3045,7 +4100,9 @@ mod win32 {
                     Act::Menu(req, x, y) => {
                         let def = self.logic.menu(&req);
                         let (sx, sy) = self.screen(x, y);
-                        if let Some(cmd) = pw::popup(self.hwnd, sx, sy, &def, &self.palette, self.scale) {
+                        if let Some(cmd) =
+                            pw::popup(self.hwnd, sx, sy, &def, &self.palette, self.scale)
+                        {
                             let acts = self.logic.pick(&req, cmd, x, y);
                             self.run(acts);
                         }
@@ -3056,7 +4113,9 @@ mod win32 {
                         let cur = self.logic.prompt_text(&p);
                         if let Some(t) = pw::type_in(self.hwnd, sx, sy, &cur, self.scale) {
                             self.logic.typed(&p, &t);
-                        } else if matches!(p, Prompt::Marker | Prompt::Region) && os_plugkit::no_modal() {
+                        } else if matches!(p, Prompt::Marker | Prompt::Region)
+                            && os_plugkit::no_modal()
+                        {
                             // No prompt can show (tests, offscreen): the suggested name.
                             self.logic.typed(&p, &cur);
                         }
@@ -3092,7 +4151,11 @@ mod win32 {
                     }
                     Act::Send(path, to) => {
                         os_hostlink::post_audio(&path.to_string_lossy(), to);
-                        let ok = os_hostlink::to_host(self.hwnd as isize, os_hostlink::Cmd::Audio, to as isize) == 1;
+                        let ok = os_hostlink::to_host(
+                            self.hwnd as isize,
+                            os_hostlink::Cmd::Audio,
+                            to as isize,
+                        ) == 1;
                         if !ok {
                             os_hostlink::take_audio();
                         }
@@ -3102,7 +4165,11 @@ mod win32 {
                     Act::Score(notes) => {
                         let n = notes.len();
                         let token = os_hostlink::post_notes(notes);
-                        let ok = os_hostlink::to_host(self.hwnd as isize, os_hostlink::Cmd::Notes, token) == 1;
+                        let ok = os_hostlink::to_host(
+                            self.hwnd as isize,
+                            os_hostlink::Cmd::Notes,
+                            token,
+                        ) == 1;
                         if !ok {
                             os_hostlink::take_notes(token);
                         }
@@ -3112,7 +4179,17 @@ mod win32 {
                     Act::Resize(w, h) => {
                         self.size = (device(w, self.scale), device(h, self.scale));
                         self.canvas.resize(self.size.0, self.size.1, self.scale);
-                        unsafe { SetWindowPos(self.hwnd, std::ptr::null_mut(), 0, 0, self.size.0 as i32, self.size.1 as i32, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) };
+                        unsafe {
+                            SetWindowPos(
+                                self.hwnd,
+                                std::ptr::null_mut(),
+                                0,
+                                0,
+                                self.size.0 as i32,
+                                self.size.1 as i32,
+                                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+                            )
+                        };
                         if self.logic.hosted {
                             os_hostlink::to_host(self.hwnd as isize, os_hostlink::Cmd::Changed, 0);
                         } else {
@@ -3130,7 +4207,9 @@ mod win32 {
         /// Answers the host (spec `plugins/host-link.md`): one page, the hint line, the editor's size.
         unsafe fn host_link(&mut self, wp: WPARAM, lp: LPARAM) -> LRESULT {
             use os_hostlink::{Cmd, PageIcon};
-            let Some(cmd) = Cmd::from_usize(wp) else { return 0 };
+            let Some(cmd) = Cmd::from_usize(wp) else {
+                return 0;
+            };
             match cmd {
                 Cmd::Hello => {
                     self.logic.hosted = true;
@@ -3159,7 +4238,12 @@ mod win32 {
                     self.run(acts);
                     1
                 }
-                Cmd::Changed | Cmd::Note | Cmd::Automate | Cmd::Audio | Cmd::Notes | Cmd::Edited => 0,
+                Cmd::Changed
+                | Cmd::Note
+                | Cmd::Automate
+                | Cmd::Audio
+                | Cmd::Notes
+                | Cmd::Edited => 0,
             }
         }
 
@@ -3183,10 +4267,18 @@ mod win32 {
                 *o = c;
             }
         }
-        let filter: Vec<u16> = if save.is_some() { "WAV files\0*.wav\0\0" } else { "Audio files\0*.wav;*.flac;*.ogg;*.wv;*.aif;*.aiff;*.mp3;*.m4a\0All files\0*.*\0\0" }
-            .encode_utf16()
-            .collect();
-        let title = pw::wide(if save.is_some() { "Save sample as" } else { "Load sample" });
+        let filter: Vec<u16> = if save.is_some() {
+            "WAV files\0*.wav\0\0"
+        } else {
+            "Audio files\0*.wav;*.flac;*.ogg;*.wv;*.aif;*.aiff;*.mp3;*.m4a\0All files\0*.*\0\0"
+        }
+        .encode_utf16()
+        .collect();
+        let title = pw::wide(if save.is_some() {
+            "Save sample as"
+        } else {
+            "Load sample"
+        });
         let ext = pw::wide("wav");
         unsafe {
             let mut ofn: OPENFILENAMEW = std::mem::zeroed();
@@ -3197,8 +4289,17 @@ mod win32 {
             ofn.nMaxFile = file.len() as u32;
             ofn.lpstrTitle = title.as_ptr();
             ofn.lpstrDefExt = ext.as_ptr();
-            ofn.Flags = OFN_NOCHANGEDIR | if save.is_some() { OFN_OVERWRITEPROMPT } else { OFN_FILEMUSTEXIST };
-            let ok = if save.is_some() { GetSaveFileNameW(&mut ofn) } else { GetOpenFileNameW(&mut ofn) };
+            ofn.Flags = OFN_NOCHANGEDIR
+                | if save.is_some() {
+                    OFN_OVERWRITEPROMPT
+                } else {
+                    OFN_FILEMUSTEXIST
+                };
+            let ok = if save.is_some() {
+                GetSaveFileNameW(&mut ofn)
+            } else {
+                GetOpenFileNameW(&mut ofn)
+            };
             if ok == 0 {
                 return None;
             }
@@ -3248,10 +4349,13 @@ mod win32 {
 
     /// Drags the file out as a shell item (Explorer, the host's playlist, other programs take it as a dropped file).
     fn drag_out(hwnd: HWND, path: &Path) -> bool {
-        use windows_sys::core::GUID;
-        use windows_sys::Win32::System::Ole::{OleInitialize, DROPEFFECT_COPY};
+        use windows_sys::Win32::System::Ole::{DROPEFFECT_COPY, OleInitialize};
         use windows_sys::Win32::UI::Shell::Common::ITEMIDLIST;
-        use windows_sys::Win32::UI::Shell::{ILClone, ILFindLastID, ILFree, ILRemoveLastID, SHCreateDataObject, SHDoDragDrop, SHParseDisplayName};
+        use windows_sys::Win32::UI::Shell::{
+            ILClone, ILFindLastID, ILFree, ILRemoveLastID, SHCreateDataObject, SHDoDragDrop,
+            SHParseDisplayName,
+        };
+        use windows_sys::core::GUID;
 
         #[repr(C)]
         struct Unknown {
@@ -3265,17 +4369,39 @@ mod win32 {
         unsafe {
             OleInitialize(std::ptr::null_mut());
             let mut full: *mut ITEMIDLIST = std::ptr::null_mut();
-            if SHParseDisplayName(wide.as_ptr(), std::ptr::null_mut(), &mut full, 0, std::ptr::null_mut()) < 0 || full.is_null() {
+            if SHParseDisplayName(
+                wide.as_ptr(),
+                std::ptr::null_mut(),
+                &mut full,
+                0,
+                std::ptr::null_mut(),
+            ) < 0
+                || full.is_null()
+            {
                 return false;
             }
             let parent = ILClone(full);
             ILRemoveLastID(parent);
             let child = ILFindLastID(full) as *const ITEMIDLIST;
             let mut obj: *mut c_void = std::ptr::null_mut();
-            let made = SHCreateDataObject(parent, 1, &child, std::ptr::null_mut(), &IID_IDATAOBJECT, &mut obj) >= 0 && !obj.is_null();
+            let made = SHCreateDataObject(
+                parent,
+                1,
+                &child,
+                std::ptr::null_mut(),
+                &IID_IDATAOBJECT,
+                &mut obj,
+            ) >= 0
+                && !obj.is_null();
             if made {
                 let mut effect = 0;
-                SHDoDragDrop(hwnd, obj as _, std::ptr::null_mut(), DROPEFFECT_COPY, &mut effect);
+                SHDoDragDrop(
+                    hwnd,
+                    obj as _,
+                    std::ptr::null_mut(),
+                    DROPEFFECT_COPY,
+                    &mut effect,
+                );
                 let vt = *(obj as *const *const Unknown);
                 ((*vt).release)(obj);
             }
@@ -3288,8 +4414,8 @@ mod win32 {
 
 #[cfg(any(target_os = "linux", target_os = "macos", feature = "embed"))]
 mod gui {
-    use std::sync::atomic::Ordering;
     use std::sync::Arc;
+    use std::sync::atomic::Ordering;
 
     use nih_plug::prelude::GuiContext;
     use os_hostlink::{Cmd, PageIcon, Peer};
@@ -3333,20 +4459,45 @@ mod gui {
         (v as f32 * scale).round() as u32
     }
 
-    pub fn open(parent: px::Parent, scale: f32, params: Arc<TeslaParams>, ctx: Arc<dyn GuiContext>, slot: &px::Slot) -> Handle {
+    pub fn open(
+        parent: px::Parent,
+        scale: f32,
+        params: Arc<TeslaParams>,
+        ctx: Arc<dyn GuiContext>,
+        slot: &px::Slot,
+    ) -> Handle {
         let scale = if scale > 0.0 { scale } else { 1.0 };
-        let (w, h) = (params.shared.size.0.load(Ordering::Relaxed), params.shared.size.1.load(Ordering::Relaxed));
+        let (w, h) = (
+            params.shared.size.0.load(Ordering::Relaxed),
+            params.shared.size.1.load(Ordering::Relaxed),
+        );
         let size = (device(w, scale), device(h, scale));
         let wake = slot.clone();
-        let link = Peer::register(parent as u64, vec![PageIcon::Sample], (w, h), move || px::notify(&wake));
+        let link = Peer::register(parent as u64, vec![PageIcon::Sample], (w, h), move || {
+            px::notify(&wake)
+        });
         // The host's frame may resize the editor (spec: plugins/tesla/README.md "The window").
         link.set_resizable((crate::view::MIN_W, crate::view::MIN_H));
         let peer = link.clone();
         let p = params.clone();
         let thread = px::spawn(parent, size, slot, move |win| {
-            let Ok(canvas) = Canvas::new(size.0, size.1, scale) else { return };
+            let Ok(canvas) = Canvas::new(size.0, size.1, scale) else {
+                return;
+            };
             let logic = Logic::new(p);
-            let ed = Ed { win, canvas, buf: Vec::new(), scale, size, logic, palette: os_plugkit::palette(), ctx, last_hint: String::new(), dirty: true, link: peer };
+            let ed = Ed {
+                win,
+                canvas,
+                buf: Vec::new(),
+                scale,
+                size,
+                logic,
+                palette: os_plugkit::palette(),
+                ctx,
+                last_hint: String::new(),
+                dirty: true,
+                link: peer,
+            };
             #[cfg(target_os = "macos")]
             ed.win.accept_files();
             ed.run();
@@ -3354,7 +4505,10 @@ mod gui {
         if thread.is_none() {
             link.unregister();
         }
-        params.shared.editor_open.store(thread.is_some(), Ordering::Relaxed);
+        params
+            .shared
+            .editor_open
+            .store(thread.is_some(), Ordering::Relaxed);
         Handle(thread, params)
     }
 
@@ -3373,11 +4527,19 @@ mod gui {
                     Input::Expose => self.dirty = true,
                     Input::Tick => self.poll(),
                     Input::Down { x, y, btn: b, dbl } => {
-                        let acts = self.logic.down(x / self.scale, y / self.scale, btn(b), self.mods(), dbl && b == Button::Left);
+                        let acts = self.logic.down(
+                            x / self.scale,
+                            y / self.scale,
+                            btn(b),
+                            self.mods(),
+                            dbl && b == Button::Left,
+                        );
                         self.act(acts);
                     }
                     Input::Move { x, y } => {
-                        let acts = self.logic.moved(x / self.scale, y / self.scale, self.mods());
+                        let acts = self
+                            .logic
+                            .moved(x / self.scale, y / self.scale, self.mods());
                         self.act(acts);
                     }
                     Input::Delta { .. } => {}
@@ -3392,7 +4554,9 @@ mod gui {
                         }
                     }
                     Input::Wheel { x, y, notches } => {
-                        let acts = self.logic.wheel(x / self.scale, y / self.scale, notches, self.mods());
+                        let acts =
+                            self.logic
+                                .wheel(x / self.scale, y / self.scale, notches, self.mods());
                         self.act(acts);
                     }
                     Input::Key { sym, .. } => {
@@ -3419,7 +4583,8 @@ mod gui {
         }
 
         fn screen(&self, x: f32, y: f32) -> (i32, i32) {
-            self.win.to_root((x * self.scale) as i32, (y * self.scale) as i32)
+            self.win
+                .to_root((x * self.scale) as i32, (y * self.scale) as i32)
         }
 
         fn poll(&mut self) {
@@ -3495,7 +4660,8 @@ mod gui {
                         if let Ok(bytes) = std::fs::read(&path) {
                             self.act(vec![Act::Clipboard(bytes)]);
                         }
-                        self.logic.hint = "Copied to the clipboard (dragging out is Windows only so far)".into();
+                        self.logic.hint =
+                            "Copied to the clipboard (dragging out is Windows only so far)".into();
                         let acts = self.logic.up(Btn::Left);
                         self.act(acts);
                     }
@@ -3552,8 +4718,18 @@ mod gui {
         let path = win.dialog(move || {
             let d = rfd::FileDialog::new();
             match save {
-                Some(name) => d.set_title("Save sample as").set_file_name(name).add_filter("WAV files", &["wav"]).save_file(),
-                None => d.set_title("Load sample").add_filter("Audio files", &["wav", "flac", "ogg", "wv", "aif", "aiff", "mp3", "m4a"]).pick_file(),
+                Some(name) => d
+                    .set_title("Save sample as")
+                    .set_file_name(name)
+                    .add_filter("WAV files", &["wav"])
+                    .save_file(),
+                None => d
+                    .set_title("Load sample")
+                    .add_filter(
+                        "Audio files",
+                        &["wav", "flac", "ogg", "wv", "aif", "aiff", "mp3", "m4a"],
+                    )
+                    .pick_file(),
             }
         });
         path.flatten().map(|p| p.to_string_lossy().into_owned())
@@ -3577,13 +4753,22 @@ mod tests {
     }
 
     fn centre(l: &Logic, t: Target) -> (f32, f32) {
-        let h = l.hits.iter().rev().find(|h| h.t == t).unwrap_or_else(|| panic!("no hit {t:?}"));
+        let h = l
+            .hits
+            .iter()
+            .rev()
+            .find(|h| h.t == t)
+            .unwrap_or_else(|| panic!("no hit {t:?}"));
         (h.r.cx(), h.r.cy())
     }
 
     fn sine(frames: usize) -> Sample {
         let ch: Vec<f32> = (0..frames).map(|i| (i as f32 * 0.05).sin() * 0.5).collect();
-        Sample::from_channels(44100, vec![ch.clone(), ch.iter().map(|v| v * 0.5).collect()], Format::Float32)
+        Sample::from_channels(
+            44100,
+            vec![ch.clone(), ch.iter().map(|v| v * 0.5).collect()],
+            Format::Float32,
+        )
     }
 
     fn load(l: &mut Logic, s: Sample) {
@@ -3596,17 +4781,39 @@ mod tests {
         let l = logic();
         let (w, h) = l.size();
         for (i, a) in l.hits.iter().enumerate() {
-            assert!(a.r.x >= 0.0 && a.r.y >= 0.0 && a.r.right() <= w as f32 + 0.01 && a.r.bottom() <= h as f32 + 0.01, "{:?}", a.t);
+            assert!(
+                a.r.x >= 0.0
+                    && a.r.y >= 0.0
+                    && a.r.right() <= w as f32 + 0.01
+                    && a.r.bottom() <= h as f32 + 0.01,
+                "{:?}",
+                a.t
+            );
             for b in &l.hits[i + 1..] {
                 // The wave area holds its flags; the scroll bar and the grip may touch the edges.
-                if matches!((a.t, b.t), (Target::Wave, Target::Flag(_) | Target::LoopFlag) | (Target::Flag(_) | Target::LoopFlag, Target::Wave)) {
+                if matches!(
+                    (a.t, b.t),
+                    (Target::Wave, Target::Flag(_) | Target::LoopFlag)
+                        | (Target::Flag(_) | Target::LoopFlag, Target::Wave)
+                ) {
                     continue;
                 }
-                let apart = a.r.right() <= b.r.x || b.r.right() <= a.r.x || a.r.bottom() <= b.r.y || b.r.bottom() <= a.r.y;
+                let apart = a.r.right() <= b.r.x
+                    || b.r.right() <= a.r.x
+                    || a.r.bottom() <= b.r.y
+                    || b.r.bottom() <= a.r.y;
                 assert!(apart, "{:?} overlaps {:?}", a.t, b.t);
             }
         }
-        for t in [Target::Transport(Tr::Play), Target::Transport(Tr::Record), Target::When, Target::Max, Target::Tool(17), Target::Menu(MenuId::Zoom), Target::Grip] {
+        for t in [
+            Target::Transport(Tr::Play),
+            Target::Transport(Tr::Record),
+            Target::When,
+            Target::Max,
+            Target::Tool(17),
+            Target::Menu(MenuId::Zoom),
+            Target::Grip,
+        ] {
             centre(&l, t);
         }
     }
@@ -3615,7 +4822,10 @@ mod tests {
     fn an_empty_wave_opens_the_load_dialog() {
         let mut l = logic();
         let (x, y) = centre(&l, Target::Wave);
-        assert!(l.down(x, y, Btn::Left, Mods::default(), false).contains(&Act::Open));
+        assert!(
+            l.down(x, y, Btn::Left, Mods::default(), false)
+                .contains(&Act::Open)
+        );
         l.up(Btn::Left);
         assert_eq!(l.hover_hint(x, y), "Click to load a sample");
     }
@@ -3638,7 +4848,10 @@ mod tests {
         // A click without a drag clears the selection and sets the cursor.
         l.down(lane.x + 50.0, lane.cy(), Btn::Left, Mods::default(), false);
         l.up(Btn::Left);
-        assert_eq!(l.doc(|d| (d.sel, d.cursor)), (None, (50.0 * per).round() as usize));
+        assert_eq!(
+            l.doc(|d| (d.sel, d.cursor)),
+            (None, (50.0 * per).round() as usize)
+        );
         // Snap to grid (min:sec:ms at this zoom: lines every 0.1 s, snapping to quarters of it).
         l.doc(|d| {
             d.view.snap_on = true;
@@ -3649,7 +4862,10 @@ mod tests {
         l.up(Btn::Left);
         let (a, _) = l.doc(|d| d.sel).unwrap();
         let step = view::grid_step(state::TIME_MSM, 44100, 0.0, per, 90.0) / 4.0;
-        assert!((a as f64 / step - (a as f64 / step).round()).abs() < 1e-6, "{a} on {step}");
+        assert!(
+            (a as f64 / step - (a as f64 / step).round()).abs() < 1e-6,
+            "{a} on {step}"
+        );
     }
 
     #[test]
@@ -3661,8 +4877,19 @@ mod tests {
         let lane = l.layout().lane();
         l.wheel(lane.x, lane.cy(), 1.0, Mods::default());
         let (s, len) = l.doc(|d| (d.view.start, d.view.len));
-        assert!((len - 40_000.0).abs() < 1.0 && (s - 25_000.0).abs() < 1.0, "{s} {len}");
-        l.wheel(lane.x, lane.cy(), 1.0, Mods { shift: true, ..Mods::default() });
+        assert!(
+            (len - 40_000.0).abs() < 1.0 && (s - 25_000.0).abs() < 1.0,
+            "{s} {len}"
+        );
+        l.wheel(
+            lane.x,
+            lane.cy(),
+            1.0,
+            Mods {
+                shift: true,
+                ..Mods::default()
+            },
+        );
         assert!(l.doc(|d| d.view.start) < 25_000.0);
         l.key(Key::Home, Mods::default());
         assert_eq!(l.doc(|d| d.view.len), 0.0);
@@ -3679,14 +4906,36 @@ mod tests {
             d.view.clickfree = false;
             d.select(100, 199);
         });
-        l.key(Key::Char('C'), Mods { ctrl: true, ..Mods::default() });
+        l.key(
+            Key::Char('C'),
+            Mods {
+                ctrl: true,
+                ..Mods::default()
+            },
+        );
         l.key(Key::Delete, Mods::default());
         assert_eq!(l.doc(|d| d.frames()), 900);
         // Paste from the editor's own clipboard (no system one in tests).
-        assert_eq!(l.key(Key::Char('V'), Mods { ctrl: true, ..Mods::default() }).last(), Some(&Act::Paste(Paste::Insert)));
+        assert_eq!(
+            l.key(
+                Key::Char('V'),
+                Mods {
+                    ctrl: true,
+                    ..Mods::default()
+                }
+            )
+            .last(),
+            Some(&Act::Paste(Paste::Insert))
+        );
         l.paste(None, Paste::Insert);
         assert_eq!(l.doc(|d| d.frames()), 1000);
-        l.key(Key::Char('Z'), Mods { ctrl: true, ..Mods::default() });
+        l.key(
+            Key::Char('Z'),
+            Mods {
+                ctrl: true,
+                ..Mods::default()
+            },
+        );
         assert_eq!(l.doc(|d| d.frames()), 900);
         assert_eq!(l.hint, "Undone: Paste insert");
         // Insert silence without a selection: one second.
@@ -3695,11 +4944,20 @@ mod tests {
         assert_eq!(l.doc(|d| d.frames()), 900 + 44100);
         let m = l.menu(&MenuReq::Main(MenuId::Tools));
         assert_eq!(m.find("Normalize"), Some(Cmd::Tool(ToolCmd::Normalize)));
-        assert_eq!(m.find("Send to selected channel"), Some(Cmd::Send(AudioTo::Channel)));
-        assert_eq!(m.find("Send to new Lemon Slicer channel"), Some(Cmd::Send(AudioTo::Slicer)));
+        assert_eq!(
+            m.find("Send to selected channel"),
+            Some(Cmd::Send(AudioTo::Channel))
+        );
+        assert_eq!(
+            m.find("Send to new Lemon Slicer channel"),
+            Some(Cmd::Send(AudioTo::Slicer))
+        );
         let m = l.menu(&MenuReq::Main(MenuId::Options));
         assert_eq!(m.find("Zoom out full"), Some(Cmd::ZoomFull));
-        assert_eq!(l.key(Key::Char('M'), Mods::default()).last(), Some(&Act::TypeIn(Prompt::Marker, 40.0, 140.0)));
+        assert_eq!(
+            l.key(Key::Char('M'), Mods::default()).last(),
+            Some(&Act::TypeIn(Prompt::Marker, 40.0, 140.0))
+        );
         l.typed(&Prompt::Marker, "kick");
         assert_eq!(l.doc(|d| d.sample.cues[0].name.clone()), "kick");
         l.typed(&Prompt::Tempo, "128");
@@ -3720,7 +4978,12 @@ mod tests {
         l.up(Btn::Left);
         assert!(l.take_edit(), "Normalize");
         assert!(!l.take_edit(), "once");
-        l.pick(&MenuReq::Main(MenuId::Tools), Cmd::Tool(ToolCmd::Amp), 0.0, 0.0);
+        l.pick(
+            &MenuReq::Main(MenuId::Tools),
+            Cmd::Tool(ToolCmd::Amp),
+            0.0,
+            0.0,
+        );
         paint(&mut l);
         l.set_amp_value(AmpCtl::Volume, 1.0);
         let (x, y) = centre(&l, Target::Amp(AmpCtl::Preview));
@@ -3749,17 +5012,35 @@ mod tests {
         assert!(l.doc(|d| d.sample.ch[0][10].abs() < d.sample.ch[1][10].abs()));
         let (x, y) = centre(&l, Target::Tool(10));
         l.down(x, y, Btn::Left, Mods::default(), false);
-        assert!(l.hint.starts_with("Trim side noise: nothing to trim"), "{}", l.hint);
+        assert!(
+            l.hint.starts_with("Trim side noise: nothing to trim"),
+            "{}",
+            l.hint
+        );
         let (x, y) = centre(&l, Target::Tool(0));
-        assert!(matches!(l.down(x, y, Btn::Right, Mods::default(), false).last(), Some(Act::Menu(MenuReq::Undo, _, _))));
-        assert_eq!(l.menu(&MenuReq::Undo).find("Swap channels"), Some(Cmd::UndoTo(1)));
+        assert!(matches!(
+            l.down(x, y, Btn::Right, Mods::default(), false).last(),
+            Some(Act::Menu(MenuReq::Undo, _, _))
+        ));
+        assert_eq!(
+            l.menu(&MenuReq::Undo).find("Swap channels"),
+            Some(Cmd::UndoTo(1))
+        );
     }
 
     #[test]
     fn the_amp_panel_previews_and_cancels() {
         let mut l = logic();
-        load(&mut l, Sample::from_channels(44100, vec![vec![0.5; 100], vec![0.5; 100]], Format::Float32));
-        l.pick(&MenuReq::Main(MenuId::Tools), Cmd::Tool(ToolCmd::Amp), 0.0, 0.0);
+        load(
+            &mut l,
+            Sample::from_channels(44100, vec![vec![0.5; 100], vec![0.5; 100]], Format::Float32),
+        );
+        l.pick(
+            &MenuReq::Main(MenuId::Tools),
+            Cmd::Tool(ToolCmd::Amp),
+            0.0,
+            0.0,
+        );
         paint(&mut l);
         let lay = l.layout();
         let (_, parts) = view::amp_parts(&lay);
@@ -3777,7 +5058,12 @@ mod tests {
         assert!(l.view.amp.is_none());
         assert_eq!(l.doc(|d| (d.sample.ch[0][0], d.can_redo())), (0.5, false));
         // Accept without a preview applies once.
-        l.pick(&MenuReq::Main(MenuId::Tools), Cmd::Tool(ToolCmd::Amp), 0.0, 0.0);
+        l.pick(
+            &MenuReq::Main(MenuId::Tools),
+            Cmd::Tool(ToolCmd::Amp),
+            0.0,
+            0.0,
+        );
         paint(&mut l);
         l.set_amp_value(AmpCtl::Volume, 0.0);
         let (x, y) = centre(&l, Target::Amp(AmpCtl::Accept));
@@ -3799,7 +5085,10 @@ mod tests {
         let (x, y) = centre(&l, Target::Tool(12));
         l.down(x, y, Btn::Left, Mods::default(), false);
         l.up(Btn::Left);
-        assert!(l.view.amp.is_some_and(|a| a.stretch.is_some()), "the stretch panel is open");
+        assert!(
+            l.view.amp.is_some_and(|a| a.stretch.is_some()),
+            "the stretch panel is open"
+        );
         paint(&mut l);
         // Time +0.5: twice as long.
         l.set_amp_value(AmpCtl::Time, 0.5);
@@ -3807,15 +5096,34 @@ mod tests {
         let (x, y) = centre(&l, Target::Amp(AmpCtl::Accept));
         l.down(x, y, Btn::Left, Mods::default(), false);
         assert!(l.view.amp.is_none());
-        assert_eq!(l.doc(|d| (d.frames(), d.sel, d.sample.cues[0].pos)), (54100, Some((10000, 29999)), 40000));
-        assert_eq!(l.doc(|d| d.history()[0].clone()), "Time stretch / pitch shift");
+        assert_eq!(
+            l.doc(|d| (d.frames(), d.sel, d.sample.cues[0].pos)),
+            (54100, Some((10000, 29999)), 40000)
+        );
+        assert_eq!(
+            l.doc(|d| d.history()[0].clone()),
+            "Time stretch / pitch shift"
+        );
         l.doc(|d| d.undo());
         assert_eq!(l.doc(|d| d.frames()), 44100);
         // Pitch +12 over the whole sample: the tone's zero crossings double, the length stays.
         l.doc(|d| d.sel = None);
-        let crossings = |l: &mut Logic| l.doc(|d| d.sample.ch[0][8000..36000].windows(2).filter(|w| w[0] <= 0.0 && w[1] > 0.0).count());
+        let crossings = |l: &mut Logic| {
+            l.doc(|d| {
+                d.sample.ch[0][8000..36000]
+                    .windows(2)
+                    .filter(|w| w[0] <= 0.0 && w[1] > 0.0)
+                    .count()
+            })
+        };
         let before = crossings(&mut l);
-        l.key(Key::Char('T'), Mods { alt: true, ..Mods::default() });
+        l.key(
+            Key::Char('T'),
+            Mods {
+                alt: true,
+                ..Mods::default()
+            },
+        );
         paint(&mut l);
         l.set_amp_value(AmpCtl::Pitch, 0.5);
         assert_eq!(l.amp_hint(AmpCtl::Pitch), "Pitch: +12.00 semitones");
@@ -3823,7 +5131,10 @@ mod tests {
         l.down(x, y, Btn::Left, Mods::default(), false);
         let after = crossings(&mut l);
         assert_eq!(l.doc(|d| d.frames()), 44100);
-        assert!((after as f32 / before as f32 - 2.0).abs() < 0.05, "{before} -> {after}");
+        assert!(
+            (after as f32 / before as f32 - 2.0).abs() < 0.05,
+            "{before} -> {after}"
+        );
     }
 
     /// Formant preservation (the panel's switch) changes how a pitch shift sounds; the Formant knob only says
@@ -3831,27 +5142,55 @@ mod tests {
     #[test]
     fn formant_preservation() {
         // A buzz: a pulse train has formant-like harmonics for the stretcher to keep.
-        let ch: Vec<f32> = (0..44100).map(|i| if i % 200 < 4 { 0.8 } else { 0.0 }).collect();
+        let ch: Vec<f32> = (0..44100)
+            .map(|i| if i % 200 < 4 { 0.8 } else { 0.0 })
+            .collect();
         let shifted = |preserve: bool| {
             let mut l = logic();
-            load(&mut l, Sample::from_channels(44100, vec![ch.clone()], Format::Float32));
-            l.pick(&MenuReq::Main(MenuId::Tools), Cmd::Tool(ToolCmd::Stretch), 0.0, 0.0);
+            load(
+                &mut l,
+                Sample::from_channels(44100, vec![ch.clone()], Format::Float32),
+            );
+            l.pick(
+                &MenuReq::Main(MenuId::Tools),
+                Cmd::Tool(ToolCmd::Stretch),
+                0.0,
+                0.0,
+            );
             paint(&mut l);
             l.set_amp_value(AmpCtl::Pitch, 0.25);
             if preserve {
-                assert_eq!(l.amp_hint(AmpCtl::Formant), "Formant: moves with the pitch (formant preservation off)");
+                assert_eq!(
+                    l.amp_hint(AmpCtl::Formant),
+                    "Formant: moves with the pitch (formant preservation off)"
+                );
                 let (x, y) = centre(&l, Target::Amp(AmpCtl::Preserve));
                 l.down(x, y, Btn::Left, Mods::default(), false);
                 assert_eq!(l.amp_hint(AmpCtl::Formant), "Formant: +0.00 semitones");
             }
             let (x, y) = centre(&l, Target::Amp(AmpCtl::Accept));
             l.down(x, y, Btn::Left, Mods::default(), false);
-            l.doc(|d| (d.sample.channels(), d.history()[0].clone(), d.sample.ch[0].clone()))
+            l.doc(|d| {
+                (
+                    d.sample.channels(),
+                    d.history()[0].clone(),
+                    d.sample.ch[0].clone(),
+                )
+            })
         };
         let (plain, kept) = (shifted(false), shifted(true));
         assert_eq!((plain.0, kept.0), (1, 1), "a mono sample stays mono");
-        assert_eq!((plain.1.as_str(), kept.1.as_str()), ("Time stretch / pitch shift", "Time stretch / pitch shift"));
-        let diff: f32 = plain.2.iter().zip(&kept.2).map(|(a, b)| (a - b).abs()).sum::<f32>() / plain.2.len() as f32;
+        assert_eq!(
+            (plain.1.as_str(), kept.1.as_str()),
+            ("Time stretch / pitch shift", "Time stretch / pitch shift")
+        );
+        let diff: f32 = plain
+            .2
+            .iter()
+            .zip(&kept.2)
+            .map(|(a, b)| (a - b).abs())
+            .sum::<f32>()
+            / plain.2.len() as f32;
         assert!(diff > 1e-3, "preservation changes the sound ({diff})");
     }
 
@@ -3876,7 +5215,13 @@ mod tests {
         let pos = l.doc(|d| d.sample.cues[0].pos);
         assert!((pos as f64 - (1000.0 + 200.0 * per)).abs() < 2.0, "{pos}");
         // One undo step for the whole drag.
-        l.key(Key::Char('Z'), Mods { ctrl: true, ..Mods::default() });
+        l.key(
+            Key::Char('Z'),
+            Mods {
+                ctrl: true,
+                ..Mods::default()
+            },
+        );
         assert_eq!(l.doc(|d| d.sample.cues[0].pos), 1000);
         let (x, y) = centre(&l, Target::Grip);
         l.down(x, y, Btn::Left, Mods::default(), false);
@@ -3891,10 +5236,16 @@ mod tests {
     #[test]
     fn the_host_resizes_the_editor() {
         let mut l = logic();
-        assert_eq!(l.resize_to(900, 600), vec![Act::Resize(900, 600), Act::Repaint]);
+        assert_eq!(
+            l.resize_to(900, 600),
+            vec![Act::Resize(900, 600), Act::Repaint]
+        );
         assert_eq!(l.size(), (900, 600));
         assert!(l.resize_to(900, 600).is_empty(), "unchanged");
-        assert_eq!(l.resize_to(10, 10), vec![Act::Resize(view::MIN_W, view::MIN_H), Act::Repaint]);
+        assert_eq!(
+            l.resize_to(10, 10),
+            vec![Act::Resize(view::MIN_W, view::MIN_H), Act::Repaint]
+        );
     }
 
     #[test]
@@ -3912,7 +5263,14 @@ mod tests {
         let (x, y) = centre(&l, Target::Transport(Tr::Play));
         l.down(x, y, Btn::Left, Mods::default(), false);
         assert!(l.shared.playing.load(Ordering::Relaxed));
-        assert_eq!(l.shared.cmds.lock().unwrap().last(), Some(&Play::Play { from: 0, to: 999, at: 0.0 }));
+        assert_eq!(
+            l.shared.cmds.lock().unwrap().last(),
+            Some(&Play::Play {
+                from: 0,
+                to: 999,
+                at: 0.0
+            })
+        );
         assert_eq!(l.menu(&MenuReq::Max).find("1GB"), Some(Cmd::Max(11)));
     }
 
@@ -3941,7 +5299,12 @@ mod tests {
     }
 
     fn curve_box(l: &Logic) -> Rect {
-        l.hits.iter().rev().find(|h| h.t == Target::Amp(AmpCtl::Curve)).expect("the curve box").r
+        l.hits
+            .iter()
+            .rev()
+            .find(|h| h.t == Target::Amp(AmpCtl::Curve))
+            .expect("the curve box")
+            .r
     }
 
     /// Equalize (the tool grid's EQ button, Ctrl+Q): a point added over 1 kHz near the top boosts a 1 kHz tone; a
@@ -3950,12 +5313,22 @@ mod tests {
     fn equalize_draws_a_curve_and_boosts() {
         let mut l = logic();
         let rate = 44100;
-        let tone: Vec<f32> = (0..rate as usize).map(|i| (std::f64::consts::TAU * 1000.0 * i as f64 / rate as f64).sin() as f32 * 0.05).collect();
-        load(&mut l, Sample::from_channels(rate, vec![tone.clone()], Format::Float32));
+        let tone: Vec<f32> = (0..rate as usize)
+            .map(|i| (std::f64::consts::TAU * 1000.0 * i as f64 / rate as f64).sin() as f32 * 0.05)
+            .collect();
+        load(
+            &mut l,
+            Sample::from_channels(rate, vec![tone.clone()], Format::Float32),
+        );
         let (x, y) = centre(&l, Target::Tool(5));
         l.down(x, y, Btn::Left, Mods::default(), false);
         l.up(Btn::Left);
-        assert!(l.view.amp.is_some_and(|a| a.eq.is_some() && a.curve.points().len() == 3), "the Equalize panel is open, flat");
+        assert!(
+            l.view
+                .amp
+                .is_some_and(|a| a.eq.is_some() && a.curve.points().len() == 3),
+            "the Equalize panel is open, flat"
+        );
         // The tone shows in the backdrop at 1 kHz.
         let at = (spectral::eq_x(1000.0) * l.view.backdrop.len() as f64) as usize;
         assert!(l.view.backdrop[at] > l.view.backdrop[at / 2] + 0.3);
@@ -3966,19 +5339,31 @@ mod tests {
         l.up(Btn::Left);
         assert_eq!(l.view.amp.map(|a| a.curve.points().len()), Some(4));
         l.view.mouse = Some((px, bx.y + 40.0));
-        assert!(l.curve_hint().starts_with("1.00 kHz: +"), "{}", l.curve_hint());
+        assert!(
+            l.curve_hint().starts_with("1.00 kHz: +"),
+            "{}",
+            l.curve_hint()
+        );
         l.down(px, bx.y + 40.0, Btn::Right, Mods::default(), false);
-        assert_eq!(l.view.amp.map(|a| a.curve.points().len()), Some(3), "a right click deletes the point");
+        assert_eq!(
+            l.view.amp.map(|a| a.curve.points().len()),
+            Some(3),
+            "a right click deletes the point"
+        );
         // Again, dragged to the top: +24 dB there.
         l.down(px, bx.y + 40.0, Btn::Left, Mods::default(), false);
         l.moved(px, bx.y - 30.0, Mods::default());
         l.up(Btn::Left);
-        assert!(l.view.amp.is_some_and(|a| a.curve.points()[2].v == 1.0), "the new point is after the middle one");
+        assert!(
+            l.view.amp.is_some_and(|a| a.curve.points()[2].v == 1.0),
+            "the new point is after the middle one"
+        );
         let (x, y) = centre(&l, Target::Amp(AmpCtl::Accept));
         l.down(x, y, Btn::Left, Mods::default(), false);
         assert!(l.view.amp.is_none());
         assert_eq!(l.doc(|d| d.history()[0].clone()), "Equalize");
-        let gain = l.doc(|d| 20.0 * (rms(&d.sample.ch[0][4000..40000]) / rms(&tone[4000..40000])).log10());
+        let gain =
+            l.doc(|d| 20.0 * (rms(&d.sample.ch[0][4000..40000]) / rms(&tone[4000..40000])).log10());
         assert!((gain - 24.0).abs() < 1.0, "{gain} dB");
     }
 
@@ -3988,13 +5373,30 @@ mod tests {
         let mut l = logic();
         let mut x = vec![0f32; 44100];
         x[10000] = 1.0;
-        load(&mut l, Sample::from_channels(44100, vec![x], Format::Float32));
-        l.key(Key::Char('B'), Mods { ctrl: true, ..Mods::default() });
-        assert!(l.view.amp.is_some_and(|a| a.blur.is_some() && a.curve.points().len() == 5), "the Blur panel is open with its bell");
+        load(
+            &mut l,
+            Sample::from_channels(44100, vec![x], Format::Float32),
+        );
+        l.key(
+            Key::Char('B'),
+            Mods {
+                ctrl: true,
+                ..Mods::default()
+            },
+        );
+        assert!(
+            l.view
+                .amp
+                .is_some_and(|a| a.blur.is_some() && a.curve.points().len() == 5),
+            "the Blur panel is open with its bell"
+        );
         paint(&mut l);
         l.set_amp_value(AmpCtl::Offset, 1.0);
         assert_eq!(l.amp_hint(AmpCtl::Offset), "Offset: 100% after the sound");
-        assert_eq!(l.amp_hint(AmpCtl::Amount), "Amount: the blur spreads over 141 ms");
+        assert_eq!(
+            l.amp_hint(AmpCtl::Amount),
+            "Amount: the blur spreads over 141 ms"
+        );
         let (x, y) = centre(&l, Target::Amp(AmpCtl::Accept));
         l.down(x, y, Btn::Left, Mods::default(), false);
         assert_eq!(l.doc(|d| d.history()[0].clone()), "Blur");
@@ -4011,20 +5413,32 @@ mod tests {
         let mut l = logic();
         let rate = 44100;
         let mut r = tools::Rng::new(5);
-        let hiss: Vec<f32> = (0..2 * rate as usize).map(|_| r.gauss() as f32 * 0.05).collect();
+        let hiss: Vec<f32> = (0..2 * rate as usize)
+            .map(|_| r.gauss() as f32 * 0.05)
+            .collect();
         let mut x = hiss.clone();
         for (i, v) in x[rate as usize..].iter_mut().enumerate() {
             *v += (std::f64::consts::TAU * 440.0 * i as f64 / rate as f64).sin() as f32 * 0.4;
         }
-        load(&mut l, Sample::from_channels(rate, vec![x.clone(), x.clone()], Format::Float32));
+        load(
+            &mut l,
+            Sample::from_channels(rate, vec![x.clone(), x.clone()], Format::Float32),
+        );
         let (bx, by) = centre(&l, Target::Tool(14));
         l.down(bx, by, Btn::Left, Mods::default(), false);
         l.up(Btn::Left);
-        assert!(l.view.amp.is_some_and(|a| a.clean.is_some() && !a.ready(false)));
+        assert!(
+            l.view
+                .amp
+                .is_some_and(|a| a.clean.is_some() && !a.ready(false))
+        );
         paint(&mut l);
         let (x0, y0) = centre(&l, Target::Amp(AmpCtl::Accept));
         l.down(x0, y0, Btn::Left, Mods::default(), false);
-        assert!(l.view.amp.is_some(), "Accept does nothing without a profile");
+        assert!(
+            l.view.amp.is_some(),
+            "Accept does nothing without a profile"
+        );
         assert!(l.hint.starts_with("Clean up needs a noise profile"));
         // ACQUIRE in the panel takes the selection's noise.
         l.doc(|d| d.select(0, rate as usize - 1));
@@ -4057,7 +5471,13 @@ mod tests {
         assert!(l.noise.is_some());
         l.noise = None;
         l.view.profile = false;
-        l.key(Key::Char('U'), Mods { ctrl: true, ..Mods::default() });
+        l.key(
+            Key::Char('U'),
+            Mods {
+                ctrl: true,
+                ..Mods::default()
+            },
+        );
         paint(&mut l);
         let (dx, dy) = centre(&l, Target::Amp(AmpCtl::Declip));
         l.down(dx, dy, Btn::Left, Mods::default(), false);
@@ -4076,10 +5496,23 @@ mod tests {
                 x[k * n / 4 + 1000 + i] = 0.6 * (-(i as f32) / 400.0).exp();
             }
         }
-        load(&mut l, Sample::from_channels(44100, vec![x.clone(), x], Format::Float32));
+        load(
+            &mut l,
+            Sample::from_channels(44100, vec![x.clone(), x], Format::Float32),
+        );
         // Ctrl+T: the Drum(loop) stretch panel; Time to x2, Accept.
-        l.key(Key::Char('T'), Mods { ctrl: true, ..Mods::default() });
-        assert!(l.view.amp.is_some_and(|u| u.drum == Some(DrumStretch::default())));
+        l.key(
+            Key::Char('T'),
+            Mods {
+                ctrl: true,
+                ..Mods::default()
+            },
+        );
+        assert!(
+            l.view
+                .amp
+                .is_some_and(|u| u.drum == Some(DrumStretch::default()))
+        );
         paint(&mut l);
         l.set_amp_value(AmpCtl::Time, 0.5);
         assert_eq!(l.amp_hint(AmpCtl::Time), "Length: x2.000");
@@ -4098,27 +5531,53 @@ mod tests {
         l.down(bx, by, Btn::Right, Mods::default(), false);
         assert!(l.view.amp.is_some_and(|u| u.drum.is_some()));
         l.close_amp(false);
-        assert_eq!(l.menu(&MenuReq::Main(MenuId::Tools)).find("Drum(loop) stretch..."), Some(Cmd::Tool(ToolCmd::DrumStretch)));
+        assert_eq!(
+            l.menu(&MenuReq::Main(MenuId::Tools))
+                .find("Drum(loop) stretch..."),
+            Some(Cmd::Tool(ToolCmd::DrumStretch))
+        );
         // Noise gating: the threshold from the selection (Alt+N), its mark on; the button gates (right) or trims (left).
         let m = l.menu(&MenuReq::Main(MenuId::Tools));
-        assert_eq!(m.find("Trim all noise & slice up"), Some(Cmd::Tool(ToolCmd::TrimAllNoise)));
+        assert_eq!(
+            m.find("Trim all noise & slice up"),
+            Some(Cmd::Tool(ToolCmd::TrimAllNoise))
+        );
         l.doc(|d| d.select(0, 999));
-        l.key(Key::Char('N'), Mods { alt: true, ..Mods::default() });
+        l.key(
+            Key::Char('N'),
+            Mods {
+                alt: true,
+                ..Mods::default()
+            },
+        );
         assert!(l.view.mark && l.view.gate.is_some());
-        assert!(l.hint.starts_with("Noise threshold acquired: "), "{}", l.hint);
+        assert!(
+            l.hint.starts_with("Noise threshold acquired: "),
+            "{}",
+            l.hint
+        );
         l.doc(|d| d.sel = None);
         let (gx, gy) = centre(&l, Target::Tool(10));
         l.down(gx, gy, Btn::Left, Mods::default(), false);
         l.up(Btn::Left);
         assert_eq!(l.doc(|d| d.history()[0].clone()), "Trim side noise");
         assert!(l.doc(|d| d.frames()) < n - 900);
-        l.pick(&MenuReq::Main(MenuId::Tools), Cmd::Tool(ToolCmd::TrimAllNoise), 0.0, 0.0);
+        l.pick(
+            &MenuReq::Main(MenuId::Tools),
+            Cmd::Tool(ToolCmd::TrimAllNoise),
+            0.0,
+            0.0,
+        );
         assert_eq!(l.hint, "Trim all noise & slice up: 4 slices");
         let (tx, ty) = centre(&l, Target::Bottom(Bt::Threshold));
         l.down(tx, ty, Btn::Left, Mods::default(), false);
         assert!(!l.view.mark);
         // The Lemon Slicer send sits in the auto-slicing menu as well.
-        assert_eq!(l.menu(&MenuReq::Slice).find("Send to new Lemon Slicer channel"), Some(Cmd::Send(AudioTo::Slicer)));
+        assert_eq!(
+            l.menu(&MenuReq::Slice)
+                .find("Send to new Lemon Slicer channel"),
+            Some(Cmd::Send(AudioTo::Slicer))
+        );
         l.sent(true, AudioTo::Slicer);
         assert_eq!(l.hint, "Sent to a new Lemon Slicer channel");
     }
@@ -4133,49 +5592,120 @@ mod tests {
         for (i, v) in x.iter_mut().enumerate().take(3 * rate / 2).skip(rate / 2) {
             *v = (0.5 * (std::f64::consts::TAU * 440.0 * i as f64 / rate as f64).sin()) as f32;
         }
-        load(&mut l, Sample::from_channels(rate as u32, vec![x], Format::Float32));
+        load(
+            &mut l,
+            Sample::from_channels(rate as u32, vec![x], Format::Float32),
+        );
         l.doc(|d| d.cursor = rate / 4);
         let m = l.menu(&MenuReq::Main(MenuId::Regions));
         assert_eq!(m.find("Set first downbeat"), Some(Cmd::SetDownbeat));
         l.pick(&MenuReq::Main(MenuId::Regions), Cmd::SetDownbeat, 0.0, 0.0);
         assert_eq!(l.hint, "First downbeat at 0:250: bar 1 starts here");
-        assert_eq!(l.doc(|d| (d.sample.downbeat, d.history()[0].clone())), (rate / 4, "Set first downbeat".to_string()));
+        assert_eq!(
+            l.doc(|d| (d.sample.downbeat, d.history()[0].clone())),
+            (rate / 4, "Set first downbeat".to_string())
+        );
         // Convert to score: one A5 at the host's tempo (120 BPM: 2 beats a second), half a beat after bar 1.
-        l.shared.tempo.store(120f64.to_bits(), std::sync::atomic::Ordering::Relaxed);
+        l.shared
+            .tempo
+            .store(120f64.to_bits(), std::sync::atomic::Ordering::Relaxed);
         let m = l.menu(&MenuReq::Main(MenuId::Tools));
-        assert_eq!(m.find("Convert to score and dump to piano roll"), Some(Cmd::Tool(ToolCmd::Score)));
-        let acts = l.pick(&MenuReq::Main(MenuId::Tools), Cmd::Tool(ToolCmd::Score), 0.0, 0.0);
-        let Some(Act::Score(n)) = acts.iter().find(|a| matches!(a, Act::Score(_))) else { panic!("{acts:?}") };
+        assert_eq!(
+            m.find("Convert to score and dump to piano roll"),
+            Some(Cmd::Tool(ToolCmd::Score))
+        );
+        let acts = l.pick(
+            &MenuReq::Main(MenuId::Tools),
+            Cmd::Tool(ToolCmd::Score),
+            0.0,
+            0.0,
+        );
+        let Some(Act::Score(n)) = acts.iter().find(|a| matches!(a, Act::Score(_))) else {
+            panic!("{acts:?}")
+        };
         assert_eq!(n.len(), 1);
-        assert!(n[0].key == 69 && (n[0].start - 0.5).abs() < 0.1 && (n[0].end - 2.5).abs() < 0.14, "{n:?}");
+        assert!(
+            n[0].key == 69 && (n[0].start - 0.5).abs() < 0.1 && (n[0].end - 2.5).abs() < 0.14,
+            "{n:?}"
+        );
         l.scored(true, 1);
-        assert_eq!(l.hint, "Convert to score: 1 note in the selected channel's piano roll");
+        assert_eq!(
+            l.hint,
+            "Convert to score: 1 note in the selected channel's piano roll"
+        );
         // Scratch (envelope) needs the all-purpose envelope.
-        l.pick(&MenuReq::Main(MenuId::Tools), Cmd::Tool(ToolCmd::Scratch), 0.0, 0.0);
-        assert!(l.hint.starts_with("Scratch (envelope) plays the position the all-purpose envelope draws"), "{}", l.hint);
+        l.pick(
+            &MenuReq::Main(MenuId::Tools),
+            Cmd::Tool(ToolCmd::Scratch),
+            0.0,
+            0.0,
+        );
+        assert!(
+            l.hint.starts_with(
+                "Scratch (envelope) plays the position the all-purpose envelope draws"
+            ),
+            "{}",
+            l.hint
+        );
         l.doc(|d| {
             let n = d.frames();
             d.env.move_point(env::ALL, n, 1, (n / 2) as f64, 0.25);
         });
-        l.pick(&MenuReq::Main(MenuId::Tools), Cmd::Tool(ToolCmd::Scratch), 0.0, 0.0);
+        l.pick(
+            &MenuReq::Main(MenuId::Tools),
+            Cmd::Tool(ToolCmd::Scratch),
+            0.0,
+            0.0,
+        );
         assert_eq!(l.doc(|d| d.history()[0].clone()), "Scratch (envelope)");
         // Turn all points smooth, in volume mode; Alt+click makes one straight again.
         l.doc(|d| d.view.mode = 2);
-        l.pick(&MenuReq::Main(MenuId::Tools), Cmd::Tool(ToolCmd::SmoothPoints), 0.0, 0.0);
+        l.pick(
+            &MenuReq::Main(MenuId::Tools),
+            Cmd::Tool(ToolCmd::SmoothPoints),
+            0.0,
+            0.0,
+        );
         assert_eq!(l.doc(|d| d.history()[0].clone()), "Turn all points smooth");
         assert!(l.doc(|d| d.env.e[env::VOLUME].iter().all(|p| p.smooth)));
         paint(&mut l);
         let lane = l.layout().lane();
         let n = 2 * rate;
         let (start, per) = l.doc(|d| view::span(d, n, lane.w));
-        let (mx, my) = (view::frame_x(lane, start, per, (n / 2) as f64), view::env_y(lane, 0.5));
-        l.down(mx, my, Btn::Left, Mods { alt: true, ..Mods::default() }, false);
+        let (mx, my) = (
+            view::frame_x(lane, start, per, (n / 2) as f64),
+            view::env_y(lane, 0.5),
+        );
+        l.down(
+            mx,
+            my,
+            Btn::Left,
+            Mods {
+                alt: true,
+                ..Mods::default()
+            },
+            false,
+        );
         l.up(Btn::Left);
         assert_eq!(l.hint, "Envelope point: straight line");
         assert!(l.doc(|d| !d.env.e[env::VOLUME][1].smooth && d.env.e[env::VOLUME][0].smooth));
-        assert_eq!(l.doc(|d| d.history()[0].clone()), "Change envelope point curve");
+        assert_eq!(
+            l.doc(|d| d.history()[0].clone()),
+            "Change envelope point curve"
+        );
         // Paste mix (envelope): Shift+Ctrl+V.
-        assert_eq!(l.key(Key::Char('V'), Mods { ctrl: true, shift: true, ..Mods::default() }).last(), Some(&Act::Paste(Paste::MixEnv)));
+        assert_eq!(
+            l.key(
+                Key::Char('V'),
+                Mods {
+                    ctrl: true,
+                    shift: true,
+                    ..Mods::default()
+                }
+            )
+            .last(),
+            Some(&Act::Paste(Paste::MixEnv))
+        );
     }
 
     /// Clean up's second row: the declicker alone makes Preview and Accept work; the declipper's mode cycles. The
@@ -4183,10 +5713,21 @@ mod tests {
     #[test]
     fn declicker_envelope_dialogs_and_pitch_regions() {
         let mut l = logic();
-        let mut x: Vec<f32> = (0..44100).map(|i| (0.4 * (std::f64::consts::TAU * 440.0 * i as f64 / 44100.0).sin()) as f32).collect();
+        let mut x: Vec<f32> = (0..44100)
+            .map(|i| (0.4 * (std::f64::consts::TAU * 440.0 * i as f64 / 44100.0).sin()) as f32)
+            .collect();
         x[10000] += 0.6;
-        load(&mut l, Sample::from_channels(44100, vec![x], Format::Float32));
-        l.key(Key::Char('U'), Mods { ctrl: true, ..Mods::default() });
+        load(
+            &mut l,
+            Sample::from_channels(44100, vec![x], Format::Float32),
+        );
+        l.key(
+            Key::Char('U'),
+            Mods {
+                ctrl: true,
+                ..Mods::default()
+            },
+        );
         paint(&mut l);
         let (mx, my) = centre(&l, Target::Amp(AmpCtl::Mode));
         l.down(mx, my, Btn::Left, Mods::default(), false);
@@ -4195,25 +5736,55 @@ mod tests {
         let (dx, dy) = centre(&l, Target::Amp(AmpCtl::Declick));
         l.down(dx, dy, Btn::Left, Mods::default(), false);
         l.up(Btn::Left);
-        assert!(l.view.amp.is_some_and(|u| u.clean.is_some_and(|c| c.declick) && u.ready(false)));
-        assert_eq!(l.amp_hint(AmpCtl::Sensitivity), "Declicker sensitivity: 50%");
+        assert!(
+            l.view
+                .amp
+                .is_some_and(|u| u.clean.is_some_and(|c| c.declick) && u.ready(false))
+        );
+        assert_eq!(
+            l.amp_hint(AmpCtl::Sensitivity),
+            "Declicker sensitivity: 50%"
+        );
         let (ax, ay) = centre(&l, Target::Amp(AmpCtl::Accept));
         l.down(ax, ay, Btn::Left, Mods::default(), false);
         l.up(Btn::Left);
         assert_eq!(l.doc(|d| d.history()[0].clone()), "Clean up");
-        assert!(l.doc(|d| d.sample.ch[0][10000].abs() < 0.45), "the click is gone");
+        assert!(
+            l.doc(|d| d.sample.ch[0][10000].abs() < 0.45),
+            "the click is gone"
+        );
         // The envelope tools: grey in waveform mode, a panel in volume mode.
         let m = l.menu(&MenuReq::Main(MenuId::Tools));
-        assert_eq!(m.find("Scale levels..."), Some(Cmd::Tool(ToolCmd::EnvDialog(EnvTool::Scale))));
-        l.pick(&MenuReq::Main(MenuId::Tools), Cmd::Tool(ToolCmd::EnvDialog(EnvTool::Scale)), 0.0, 0.0);
+        assert_eq!(
+            m.find("Scale levels..."),
+            Some(Cmd::Tool(ToolCmd::EnvDialog(EnvTool::Scale)))
+        );
+        l.pick(
+            &MenuReq::Main(MenuId::Tools),
+            Cmd::Tool(ToolCmd::EnvDialog(EnvTool::Scale)),
+            0.0,
+            0.0,
+        );
         assert!(l.view.amp.is_none());
-        assert_eq!(l.hint, "The envelope tools work in an envelope mode (the bottom bar)");
+        assert_eq!(
+            l.hint,
+            "The envelope tools work in an envelope mode (the bottom bar)"
+        );
         l.doc(|d| {
             d.view.mode = 2;
             d.env.move_point(env::VOLUME, d.frames(), 1, 22050.0, 0.8);
         });
-        l.pick(&MenuReq::Main(MenuId::Tools), Cmd::Tool(ToolCmd::EnvDialog(EnvTool::Scale)), 0.0, 0.0);
-        assert!(l.view.amp.is_some_and(|u| u.env == Some(EnvDlg::new(EnvTool::Scale))));
+        l.pick(
+            &MenuReq::Main(MenuId::Tools),
+            Cmd::Tool(ToolCmd::EnvDialog(EnvTool::Scale)),
+            0.0,
+            0.0,
+        );
+        assert!(
+            l.view
+                .amp
+                .is_some_and(|u| u.env == Some(EnvDlg::new(EnvTool::Scale)))
+        );
         paint(&mut l);
         l.set_amp_value(AmpCtl::EnvA, 1.0);
         assert_eq!(l.amp_hint(AmpCtl::EnvA), "Scale: 200%");
@@ -4223,7 +5794,12 @@ mod tests {
         assert_eq!(l.doc(|d| d.history()[0].clone()), "Scale levels");
         assert!(l.doc(|d| (d.env.e[env::VOLUME][1].v - 1.0).abs() < 1e-6));
         // Detect pitch regions: one A5 region (440 Hz, C5 = 60).
-        l.pick(&MenuReq::Main(MenuId::Regions), Cmd::Tool(ToolCmd::DetectPitch), 0.0, 0.0);
+        l.pick(
+            &MenuReq::Main(MenuId::Regions),
+            Cmd::Tool(ToolCmd::DetectPitch),
+            0.0,
+            0.0,
+        );
         assert_eq!(l.hint, "Detect pitch regions: 1 region");
         assert_eq!(l.doc(|d| d.sample.cues[0].name.clone()), "A5");
     }
@@ -4249,40 +5825,96 @@ mod tests {
         l.down(bx, by, Btn::Left, Mods::default(), false);
         l.up(Btn::Left);
         assert_eq!(l.hint, "Medium auto-slicing: 8 slices");
-        let regions = |l: &Logic| l.doc(|d| d.sample.cues.iter().filter(|c| c.is_region()).map(|c| (c.name.clone(), c.pos, c.end())).collect::<Vec<_>>());
+        let regions = |l: &Logic| {
+            l.doc(|d| {
+                d.sample
+                    .cues
+                    .iter()
+                    .filter(|c| c.is_region())
+                    .map(|c| (c.name.clone(), c.pos, c.end()))
+                    .collect::<Vec<_>>()
+            })
+        };
         let rg = regions(&l);
         assert_eq!(rg.len(), 8);
         assert_eq!(rg[0].0, "Slice 1");
         assert_eq!(rg[0].1, 0);
         assert_eq!(rg[7].2, n - 1, "the last slice runs to the end");
-        assert!(rg.windows(2).all(|w| w[0].2 + 1 == w[1].1), "the slices touch");
-        assert!(rg.iter().enumerate().all(|(i, g)| g.1.abs_diff(i * n / 8) < 300), "{rg:?}");
-        assert!(l.doc(|d| d.sample.cues.iter().any(|c| c.name == "keep") && d.view.regions), "markers stay");
+        assert!(
+            rg.windows(2).all(|w| w[0].2 + 1 == w[1].1),
+            "the slices touch"
+        );
+        assert!(
+            rg.iter()
+                .enumerate()
+                .all(|(i, g)| g.1.abs_diff(i * n / 8) < 300),
+            "{rg:?}"
+        );
+        assert!(
+            l.doc(|d| d.sample.cues.iter().any(|c| c.name == "keep") && d.view.regions),
+            "markers stay"
+        );
         l.doc(|d| d.undo());
         assert_eq!(regions(&l)[0].0, "old region");
         // The button's right click: the Auto-slice menu.
-        assert!(matches!(l.down(bx, by, Btn::Right, Mods::default(), false).last(), Some(Act::Menu(MenuReq::Slice, _, _))));
-        assert_eq!(l.menu(&MenuReq::Slice).find("Large grid-slicing"), Some(Cmd::Tool(ToolCmd::GridSlice(2))));
-        assert_eq!(l.menu(&MenuReq::Main(MenuId::Regions)).find("Detect beats"), Some(Cmd::Tool(ToolCmd::DetectBeats)));
+        assert!(matches!(
+            l.down(bx, by, Btn::Right, Mods::default(), false).last(),
+            Some(Act::Menu(MenuReq::Slice, _, _))
+        ));
+        assert_eq!(
+            l.menu(&MenuReq::Slice).find("Large grid-slicing"),
+            Some(Cmd::Tool(ToolCmd::GridSlice(2)))
+        );
+        assert_eq!(
+            l.menu(&MenuReq::Main(MenuId::Regions)).find("Detect beats"),
+            Some(Cmd::Tool(ToolCmd::DetectBeats))
+        );
         // Small grid: quarter beats at the tempo Detect beats finds (none is set): 32 slices.
         l.pick(&MenuReq::Slice, Cmd::Tool(ToolCmd::GridSlice(0)), 0.0, 0.0);
         assert_eq!(l.hint, "Small grid-slicing: 32 slices");
         assert_eq!(regions(&l)[1].1, (n as f64 / 32.0).round() as usize);
         // Detect beats: the tempo set, a region per beat.
-        l.pick(&MenuReq::Main(MenuId::Regions), Cmd::Tool(ToolCmd::DetectBeats), 0.0, 0.0);
+        l.pick(
+            &MenuReq::Main(MenuId::Regions),
+            Cmd::Tool(ToolCmd::DetectBeats),
+            0.0,
+            0.0,
+        );
         assert_eq!(l.hint, "Detect beats: 120.00 BPM, 8 beats");
         assert_eq!(l.doc(|d| d.sample.tempo), 120.0);
         let rg = regions(&l);
-        assert_eq!((rg.len(), rg[3].0.as_str(), rg[3].1), (8, "Beat 4", 3 * n / 8));
+        assert_eq!(
+            (rg.len(), rg[3].0.as_str(), rg[3].1),
+            (8, "Beat 4", 3 * n / 8)
+        );
         assert_eq!(l.doc(|d| d.history()[0].clone()), "Detect beats");
         // Alt+S, then the zero-cross check (the slices already start at zero crossings: nothing moves).
-        l.key(Key::Char('S'), Mods { alt: true, ..Mods::default() });
+        l.key(
+            Key::Char('S'),
+            Mods {
+                alt: true,
+                ..Mods::default()
+            },
+        );
         assert_eq!(l.doc(|d| d.history()[0].clone()), "Medium auto-slicing");
-        l.pick(&MenuReq::Main(MenuId::Regions), Cmd::Tool(ToolCmd::ZeroCross), 0.0, 0.0);
+        l.pick(
+            &MenuReq::Main(MenuId::Regions),
+            Cmd::Tool(ToolCmd::ZeroCross),
+            0.0,
+            0.0,
+        );
         assert_eq!(l.doc(|d| d.history()[0].clone()), "Medium auto-slicing");
         // Silence: no beats.
-        load(&mut l, Sample::from_channels(rate, vec![vec![0.0; 44100]], Format::Float32));
-        l.pick(&MenuReq::Main(MenuId::Regions), Cmd::Tool(ToolCmd::DetectBeats), 0.0, 0.0);
+        load(
+            &mut l,
+            Sample::from_channels(rate, vec![vec![0.0; 44100]], Format::Float32),
+        );
+        l.pick(
+            &MenuReq::Main(MenuId::Regions),
+            Cmd::Tool(ToolCmd::DetectBeats),
+            0.0,
+            0.0,
+        );
         assert!(l.hint.starts_with("Detect beats: no beats found"));
     }
 
@@ -4291,7 +5923,11 @@ mod tests {
     fn convolution_reverb() {
         let mut l = logic();
         let rate = 44100;
-        let mut s = Sample::from_channels(rate, vec![vec![0.0; 44100], vec![0.0; 44100]], Format::Float32);
+        let mut s = Sample::from_channels(
+            rate,
+            vec![vec![0.0; 44100], vec![0.0; 44100]],
+            Format::Float32,
+        );
         s.ch[0][1000] = 1.0;
         s.add_cue("after", 30000, None);
         load(&mut l, s);
@@ -4299,21 +5935,34 @@ mod tests {
         let (x, y) = centre(&l, Target::Tool(4));
         l.down(x, y, Btn::Left, Mods::default(), false);
         l.up(Btn::Left);
-        assert!(l.view.amp.is_some_and(|a| a.reverb.is_some()), "the reverb panel is open");
+        assert!(
+            l.view.amp.is_some_and(|a| a.reverb.is_some()),
+            "the reverb panel is open"
+        );
         paint(&mut l);
         assert_eq!(l.amp_hint(AmpCtl::Wet), "Wet: x0.50");
         // Decay at its lowest: a 0.2 s impulse; Add tail grows the selection by its length less one frame.
         l.set_amp_value(AmpCtl::Decay, -1.0);
-        assert!(l.amp_hint(AmpCtl::Decay).starts_with("Decay of the default impulse: 0.20 s"));
+        assert!(
+            l.amp_hint(AmpCtl::Decay)
+                .starts_with("Decay of the default impulse: 0.20 s")
+        );
         // No clipboard yet: the Clipboard switch stays off.
         let (x, y) = centre(&l, Target::Amp(AmpCtl::ClipImpulse));
         l.down(x, y, Btn::Left, Mods::default(), false);
-        assert!(l.view.amp.is_some_and(|a| a.reverb.is_some_and(|r| !r.clip)));
+        assert!(
+            l.view
+                .amp
+                .is_some_and(|a| a.reverb.is_some_and(|r| !r.clip))
+        );
         let (x, y) = centre(&l, Target::Amp(AmpCtl::Accept));
         l.down(x, y, Btn::Left, Mods::default(), false);
         assert!(l.view.amp.is_none());
         let tail = (0.2 * rate as f64).round() as usize - 1;
-        assert_eq!(l.doc(|d| (d.frames(), d.sel, d.sample.cues[0].pos)), (44100 + tail, Some((0, 9999 + tail)), 30000 + tail));
+        assert_eq!(
+            l.doc(|d| (d.frames(), d.sel, d.sample.cues[0].pos)),
+            (44100 + tail, Some((0, 9999 + tail)), 30000 + tail)
+        );
         assert_eq!(l.doc(|d| d.history()[0].clone()), "Convolution reverb");
         let imp = tools::default_impulse(rate, 2, 0.2);
         l.doc(|d| {
@@ -4324,8 +5973,18 @@ mod tests {
         l.doc(|d| d.undo());
         // The clipboard as the impulse: a copied two-frame echo, without the tail.
         l.doc(|d| d.sel = None);
-        l.clip = Some(Sample::from_channels(rate, vec![vec![0.0, 0.0, 1.0]], Format::Float32));
-        l.key(Key::Char('R'), Mods { ctrl: true, ..Mods::default() });
+        l.clip = Some(Sample::from_channels(
+            rate,
+            vec![vec![0.0, 0.0, 1.0]],
+            Format::Float32,
+        ));
+        l.key(
+            Key::Char('R'),
+            Mods {
+                ctrl: true,
+                ..Mods::default()
+            },
+        );
         paint(&mut l);
         for c in [AmpCtl::ClipImpulse, AmpCtl::Tail] {
             let (x, y) = centre(&l, Target::Amp(c));
@@ -4345,7 +6004,10 @@ mod tests {
     fn envelope_modes_edit_points_and_mix_down() {
         let mut l = logic();
         let n = 44100;
-        load(&mut l, Sample::from_channels(44100, vec![vec![0.5; n], vec![0.5; n]], Format::Float32));
+        load(
+            &mut l,
+            Sample::from_channels(44100, vec![vec![0.5; n], vec![0.5; n]], Format::Float32),
+        );
         // The bottom bar's ramp: the volume envelope.
         let (x, y) = centre(&l, Target::Bottom(Bt::Mode(2)));
         l.down(x, y, Btn::Left, Mods::default(), false);
@@ -4372,26 +6034,62 @@ mod tests {
         assert_eq!(l.doc(|d| d.env.points(env::VOLUME, n).len()), 4);
         l.down(ax, ay, Btn::Right, Mods::default(), false);
         assert_eq!(l.doc(|d| d.env.points(env::VOLUME, n).len()), 3);
-        l.down(fx(0.0), view::env_y(lane, 0.5), Btn::Right, Mods::default(), false);
+        l.down(
+            fx(0.0),
+            view::env_y(lane, 0.5),
+            Btn::Right,
+            Mods::default(),
+            false,
+        );
         assert_eq!(l.doc(|d| d.env.points(env::VOLUME, n).len()), 3);
         assert!(l.hint.starts_with("The first and last points stay"));
         // Away from the line a drag still selects.
-        l.down(lane.x + 10.0, view::env_y(lane, 0.95), Btn::Left, Mods::default(), false);
+        l.down(
+            lane.x + 10.0,
+            view::env_y(lane, 0.95),
+            Btn::Left,
+            Mods::default(),
+            false,
+        );
         l.moved(lane.x + 100.0, view::env_y(lane, 0.95), Mods::default());
         l.up(Btn::Left);
         assert!(l.doc(|d| d.sel.is_some()));
-        assert!(l.hover_hint(fx(22050.0), my).starts_with("Volume envelope: -inf dB"));
+        assert!(
+            l.hover_hint(fx(22050.0), my)
+                .starts_with("Volume envelope: -inf dB")
+        );
         // Ctrl+E mixes the envelopes down and flattens them; Ctrl+Z brings both back.
-        l.key(Key::Char('E'), Mods { ctrl: true, ..Mods::default() });
+        l.key(
+            Key::Char('E'),
+            Mods {
+                ctrl: true,
+                ..Mods::default()
+            },
+        );
         assert_eq!(l.doc(|d| d.sample.ch[0][22050]), 0.0);
         assert_eq!(l.doc(|d| d.sample.ch[1][0]), 0.5);
         assert!(l.doc(|d| d.env.amp_flat()));
-        assert_eq!(l.doc(|d| d.history().first().cloned()), Some("Mixdown amp envelopes".into()));
-        l.key(Key::Char('Z'), Mods { ctrl: true, ..Mods::default() });
+        assert_eq!(
+            l.doc(|d| d.history().first().cloned()),
+            Some("Mixdown amp envelopes".into())
+        );
+        l.key(
+            Key::Char('Z'),
+            Mods {
+                ctrl: true,
+                ..Mods::default()
+            },
+        );
         assert_eq!(l.doc(|d| d.sample.ch[0][22050]), 0.5);
         assert!(!l.doc(|d| d.env.amp_flat()));
         // Alt+E cancels them; the waveform button goes back to editing the waveform.
-        l.key(Key::Char('E'), Mods { alt: true, ..Mods::default() });
+        l.key(
+            Key::Char('E'),
+            Mods {
+                alt: true,
+                ..Mods::default()
+            },
+        );
         assert_eq!(l.doc(|d| d.env.clone()), env::Envs::default());
         let (x, y) = centre(&l, Target::Bottom(Bt::Mode(0)));
         l.down(x, y, Btn::Left, Mods::default(), false);
@@ -4407,18 +6105,43 @@ mod tests {
         let mut l = logic();
         let rate = 16000usize;
         let mut r = tools::Rng::new(3);
-        let tone = |i: usize| (0.3 * (std::f64::consts::TAU * 220.0 * i as f64 / rate as f64).sin()) as f32;
-        let x: Vec<f32> = (0..rate).map(|i| tone(i) + r.gauss() as f32 * 0.02).collect();
-        load(&mut l, Sample::from_channels(rate as u32, vec![x.clone(), x.clone()], Format::Float32));
+        let tone = |i: usize| {
+            (0.3 * (std::f64::consts::TAU * 220.0 * i as f64 / rate as f64).sin()) as f32
+        };
+        let x: Vec<f32> = (0..rate)
+            .map(|i| tone(i) + r.gauss() as f32 * 0.02)
+            .collect();
+        load(
+            &mut l,
+            Sample::from_channels(rate as u32, vec![x.clone(), x.clone()], Format::Float32),
+        );
         let m = l.menu(&MenuReq::Main(MenuId::Tools));
-        assert_eq!(m.find("Vocal denoise / isolator..."), Some(Cmd::Tool(ToolCmd::VocalIsolate)));
+        assert_eq!(
+            m.find("Vocal denoise / isolator..."),
+            Some(Cmd::Tool(ToolCmd::VocalIsolate))
+        );
         assert_eq!(m.find("Deverb..."), Some(Cmd::Tool(ToolCmd::Deverb)));
-        l.pick(&MenuReq::Main(MenuId::Tools), Cmd::Tool(ToolCmd::VocalIsolate), 0.0, 0.0);
-        assert!(l.view.amp.is_some_and(|u| u.voice == Some(Isolate::default())));
+        l.pick(
+            &MenuReq::Main(MenuId::Tools),
+            Cmd::Tool(ToolCmd::VocalIsolate),
+            0.0,
+            0.0,
+        );
+        assert!(
+            l.view
+                .amp
+                .is_some_and(|u| u.voice == Some(Isolate::default()))
+        );
         paint(&mut l);
-        assert_eq!(l.amp_hint(AmpCtl::VoiceMix), "Mix: 100% towards the voice alone");
+        assert_eq!(
+            l.amp_hint(AmpCtl::VoiceMix),
+            "Mix: 100% towards the voice alone"
+        );
         l.set_amp_value(AmpCtl::VoiceMix, -0.4);
-        assert_eq!(l.amp_hint(AmpCtl::VoiceMix), "Mix: 40% towards the noise alone (what is not voice)");
+        assert_eq!(
+            l.amp_hint(AmpCtl::VoiceMix),
+            "Mix: 40% towards the noise alone (what is not voice)"
+        );
         // A double click puts the knob back.
         let (kx, ky) = centre(&l, Target::Amp(AmpCtl::VoiceMix));
         l.down(kx, ky, Btn::Left, Mods::default(), true);
@@ -4427,10 +6150,18 @@ mod tests {
         let (ax, ay) = centre(&l, Target::Amp(AmpCtl::Accept));
         l.down(ax, ay, Btn::Left, Mods::default(), false);
         l.up(Btn::Left);
-        assert_eq!(l.doc(|d| d.history()[0].clone()), "Vocal denoise / isolator");
+        assert_eq!(
+            l.doc(|d| d.history()[0].clone()),
+            "Vocal denoise / isolator"
+        );
         assert!(l.doc(|d| d.sample.ch[0] != x));
         // Deverb: the reverb time in the hint, SOURCE switches, Accept makes one step.
-        l.pick(&MenuReq::Main(MenuId::Tools), Cmd::Tool(ToolCmd::Deverb), 0.0, 0.0);
+        l.pick(
+            &MenuReq::Main(MenuId::Tools),
+            Cmd::Tool(ToolCmd::Deverb),
+            0.0,
+            0.0,
+        );
         assert!(l.hint.starts_with("Deverb: "), "{}", l.hint);
         paint(&mut l);
         let (sx, sy) = centre(&l, Target::Amp(AmpCtl::Source));
@@ -4438,7 +6169,10 @@ mod tests {
         l.up(Btn::Left);
         assert_eq!(l.hint, "Source: Vocal");
         l.set_amp_value(AmpCtl::DeverbMix, 0.0);
-        assert_eq!(l.amp_hint(AmpCtl::DeverbMix), "Mix: 50% deverbed, the rest the original");
+        assert_eq!(
+            l.amp_hint(AmpCtl::DeverbMix),
+            "Mix: 50% deverbed, the rest the original"
+        );
         let (ax, ay) = centre(&l, Target::Amp(AmpCtl::Accept));
         l.down(ax, ay, Btn::Left, Mods::default(), false);
         l.up(Btn::Left);
@@ -4452,13 +6186,27 @@ mod tests {
         l.doc(|d| {
             let n = d.frames();
             for k in 0..3 {
-                d.env.move_point(env::ALL, n, k, [0.0, (n / 2) as f64, (n - 1) as f64][k], 1.0);
+                d.env.move_point(
+                    env::ALL,
+                    n,
+                    k,
+                    [0.0, (n / 2) as f64, (n - 1) as f64][k],
+                    1.0,
+                );
             }
         });
         l.pick(&MenuReq::Main(MenuId::Edit), Cmd::UndoMix(2), 0.0, 0.0);
-        assert_eq!(l.hint, "Undo mix (envelope): back before \"Vocal denoise / isolator\" by the all-purpose envelope (top: undone, bottom: kept)");
+        assert_eq!(
+            l.hint,
+            "Undo mix (envelope): back before \"Vocal denoise / isolator\" by the all-purpose envelope (top: undone, bottom: kept)"
+        );
         assert_eq!(l.doc(|d| d.history()[0].clone()), "Undo mix (envelope)");
-        assert!(l.doc(|d| d.sample.ch[1].iter().zip(&x).all(|(a, b)| (a - b).abs() < 1e-6)));
+        assert!(l.doc(|d| {
+            d.sample.ch[1]
+                .iter()
+                .zip(&x)
+                .all(|(a, b)| (a - b).abs() < 1e-6)
+        }));
         // Mid height: equal parts of the deverbed sample and the one before it.
         l.doc(|d| d.undo());
         let (now, earlier) = l.doc(|d| {
@@ -4471,7 +6219,13 @@ mod tests {
         l.doc(|d| {
             let n = d.frames();
             for k in 0..3 {
-                d.env.move_point(env::ALL, n, k, [0.0, (n / 2) as f64, (n - 1) as f64][k], 0.5);
+                d.env.move_point(
+                    env::ALL,
+                    n,
+                    k,
+                    [0.0, (n / 2) as f64, (n - 1) as f64][k],
+                    0.5,
+                );
             }
         });
         l.pick(&MenuReq::Main(MenuId::Edit), Cmd::UndoMix(1), 0.0, 0.0);
@@ -4483,7 +6237,11 @@ mod tests {
         });
         assert!(!l.doc(|d| d.can_undo_mix(1)));
         l.pick(&MenuReq::Main(MenuId::Edit), Cmd::UndoMix(1), 0.0, 0.0);
-        assert!(l.hint.ends_with("has another length; use Undo history"), "{}", l.hint);
+        assert!(
+            l.hint.ends_with("has another length; use Undo history"),
+            "{}",
+            l.hint
+        );
     }
 
     /// The editor painted at `k`: its width in device pixels, and its XRGB pixels.
@@ -4499,7 +6257,11 @@ mod tests {
 
     /// The pixels of a paint at 1× inside `r`.
     fn inside(p: &(usize, Vec<u32>), r: Rect) -> Vec<u32> {
-        p.1.iter().enumerate().filter(|(i, _)| r.contains((i % p.0) as f32 + 0.5, (i / p.0) as f32 + 0.5)).map(|(_, q)| *q).collect()
+        p.1.iter()
+            .enumerate()
+            .filter(|(i, _)| r.contains((i % p.0) as f32 + 0.5, (i / p.0) as f32 + 0.5))
+            .map(|(_, q)| *q)
+            .collect()
     }
 
     /// The tool grid is Edison's: 40 × 32 buttons side by side from x 364 to 723, rows at y 25 and 57. Kept at the
@@ -4507,7 +6269,13 @@ mod tests {
     #[test]
     fn the_tool_grid_clears_the_for_selector() {
         let mut l = logic();
-        let at = |l: &Logic, t: Target| l.hits.iter().find(|h| h.t == t).unwrap_or_else(|| panic!("no hit {t:?}")).r;
+        let at = |l: &Logic, t: Target| {
+            l.hits
+                .iter()
+                .find(|h| h.t == t)
+                .unwrap_or_else(|| panic!("no hit {t:?}"))
+                .r
+        };
         assert_eq!(at(&l, Target::Tool(0)), Rect::new(364.0, 25.0, 40.0, 32.0));
         assert_eq!(at(&l, Target::Tool(17)), Rect::new(684.0, 57.0, 40.0, 32.0));
         l.resize_to(10, 10);
@@ -4524,7 +6292,12 @@ mod tests {
     fn a_wheel_notch_moves_a_knob_a_32nd() {
         let mut l = logic();
         load(&mut l, sine(4410));
-        l.pick(&MenuReq::Main(MenuId::Tools), Cmd::Tool(ToolCmd::Amp), 0.0, 0.0);
+        l.pick(
+            &MenuReq::Main(MenuId::Tools),
+            Cmd::Tool(ToolCmd::Amp),
+            0.0,
+            0.0,
+        );
         paint(&mut l);
         let (x, y) = centre(&l, Target::Amp(AmpCtl::Pan));
         l.wheel(x, y, 1.0, Mods::default());
@@ -4540,12 +6313,25 @@ mod tests {
         let mut l = logic();
         load(&mut l, sine(44100));
         l.typed(&Prompt::Marker, "kick");
-        for m in [Mods { ctrl: true, ..Mods::default() }, Mods { alt: true, ..Mods::default() }] {
+        for m in [
+            Mods {
+                ctrl: true,
+                ..Mods::default()
+            },
+            Mods {
+                alt: true,
+                ..Mods::default()
+            },
+        ] {
             assert!(l.key(Key::F2, m).is_empty());
             assert_eq!(l.doc(|d| d.sample.cues[0].name.clone()), "kick");
         }
         let m = l.menu(&MenuReq::Main(MenuId::Regions));
-        assert!(m.items.iter().all(|i| !matches!(i, MenuItem::Item { shortcut, .. } if shortcut.contains("F2"))));
+        assert!(
+            m.items
+                .iter()
+                .all(|i| !matches!(i, MenuItem::Item { shortcut, .. } if shortcut.contains("F2")))
+        );
     }
 
     /// At 150 % the waveform's columns tile, in the lane and in the overview: a full-scale sample paints a row in one
@@ -4555,20 +6341,52 @@ mod tests {
         let k = 1.5;
         let shot = |v: f32| {
             let mut l = logic();
-            load(&mut l, Sample::from_channels(44100, vec![(0..44100).map(|i| if i % 2 == 0 { v } else { -v }).collect()], Format::Float32));
+            load(
+                &mut l,
+                Sample::from_channels(
+                    44100,
+                    vec![
+                        (0..44100)
+                            .map(|i| if i % 2 == 0 { v } else { -v })
+                            .collect(),
+                    ],
+                    Format::Float32,
+                ),
+            );
             pixels(&mut l, k)
         };
         let (full, silent) = (shot(1.0), shot(0.0));
         let lay = logic().layout();
         let (lane, over) = (lay.lane(), lay.overview());
-        for (y, x0, x1) in [(lane.y + lane.h * 3.0 / 8.0, lane.x + 2.0, lane.right() - 2.0), (over.cy() - over.h / 4.0, over.x + 6.0, over.right() - 6.0)] {
+        for (y, x0, x1) in [
+            (
+                lane.y + lane.h * 3.0 / 8.0,
+                lane.x + 2.0,
+                lane.right() - 2.0,
+            ),
+            (over.cy() - over.h / 4.0, over.x + 6.0, over.right() - 6.0),
+        ] {
             let y = (y * k) as usize;
-            let row = |p: &(usize, Vec<u32>)| p.1[y * p.0 + (x0 * k) as usize..y * p.0 + (x1 * k) as usize].to_vec();
+            let row = |p: &(usize, Vec<u32>)| {
+                p.1[y * p.0 + (x0 * k) as usize..y * p.0 + (x1 * k) as usize].to_vec()
+            };
             let (f, s) = (row(&full), row(&silent));
-            let plain = *s.iter().max_by_key(|p| s.iter().filter(|q| q == p).count()).unwrap();
-            let cols: Vec<u32> = f.iter().zip(&s).filter(|(_, q)| **q == plain).map(|(p, _)| *p).collect();
+            let plain = *s
+                .iter()
+                .max_by_key(|p| s.iter().filter(|q| q == p).count())
+                .unwrap();
+            let cols: Vec<u32> = f
+                .iter()
+                .zip(&s)
+                .filter(|(_, q)| **q == plain)
+                .map(|(p, _)| *p)
+                .collect();
             assert!(cols.len() > f.len() / 2, "row {y}");
-            assert!(cols.iter().all(|p| *p == cols[0]), "row {y}: {:?}", cols.iter().position(|p| *p != cols[0]));
+            assert!(
+                cols.iter().all(|p| *p == cols[0]),
+                "row {y}: {:?}",
+                cols.iter().position(|p| *p != cols[0])
+            );
         }
     }
 
@@ -4579,7 +6397,9 @@ mod tests {
         let (w, px) = pixels(&mut l, 1.0);
         let wr = l.layout().wave;
         let (cx, bg) = (wr.cx() as usize, (wr.x + 20.0) as usize);
-        let ink: Vec<usize> = (wr.y as usize + 4..wr.bottom() as usize - 3).filter(|&y| (cx - 60..cx + 60).any(|x| px[y * w + x] != px[y * w + bg])).collect();
+        let ink: Vec<usize> = (wr.y as usize + 4..wr.bottom() as usize - 3)
+            .filter(|&y| (cx - 60..cx + 60).any(|x| px[y * w + x] != px[y * w + bg]))
+            .collect();
         let mid = (ink[0] + ink[ink.len() - 1]) as f32 / 2.0;
         assert!((mid - 421.0).abs() <= 3.0, "{ink:?}");
     }
@@ -4589,12 +6409,20 @@ mod tests {
     fn blurs_labels_stay_in_the_well() {
         let mut l = logic();
         load(&mut l, sine(44100));
-        l.pick(&MenuReq::Main(MenuId::Tools), Cmd::Tool(ToolCmd::Blur), 0.0, 0.0);
+        l.pick(
+            &MenuReq::Main(MenuId::Tools),
+            Cmd::Tool(ToolCmd::Blur),
+            0.0,
+            0.0,
+        );
         let (w, px) = pixels(&mut l, 1.0);
         let (p, bx, _) = view::spectral_parts(&l.layout(), &l.view.amp.expect("the Blur panel"));
         // Between the well's edge and the curve's end points (their handles reach 4 px out).
         for y in (bx.bottom() + 3.0) as usize..(bx.bottom() + 14.0) as usize {
-            for (x0, x1) in [(p.x + 10.0, bx.x - 5.0), (bx.right() + 5.0, p.right() - 10.0)] {
+            for (x0, x1) in [
+                (p.x + 10.0, bx.x - 5.0),
+                (bx.right() + 5.0, p.right() - 10.0),
+            ] {
                 let row = &px[y * w + x0 as usize..y * w + x1 as usize];
                 assert!(row.iter().all(|&q| q == row[0]), "row {y}, {x0}..{x1}");
             }
@@ -4606,7 +6434,14 @@ mod tests {
     fn the_spectrum_rulers_times_have_a_backing() {
         let mut l = logic();
         let mut r = tools::Rng::new(5);
-        load(&mut l, Sample::from_channels(44100, vec![(0..44100).map(|_| r.gauss() as f32 * 0.5).collect()], Format::Float32));
+        load(
+            &mut l,
+            Sample::from_channels(
+                44100,
+                vec![(0..44100).map(|_| r.gauss() as f32 * 0.5).collect()],
+                Format::Float32,
+            ),
+        );
         l.doc(|d| d.view.spectrum = true);
         let (w, px) = pixels(&mut l, 1.0);
         let lane = l.layout().lane();
@@ -4615,8 +6450,16 @@ mod tests {
             ((p >> 16) & 255).max((p >> 8) & 255).max(p & 255)
         };
         // The time at the lane's left: left of its text, on the backing; over it, the spectrogram.
-        assert!(bright(lane.x + 2.0, lane.bottom() - 9.0) <= 0x58, "{:x}", bright(lane.x + 2.0, lane.bottom() - 9.0));
-        assert!(bright(lane.x + 2.0, lane.bottom() - 20.0) > 0x58, "{:x}", bright(lane.x + 2.0, lane.bottom() - 20.0));
+        assert!(
+            bright(lane.x + 2.0, lane.bottom() - 9.0) <= 0x58,
+            "{:x}",
+            bright(lane.x + 2.0, lane.bottom() - 9.0)
+        );
+        assert!(
+            bright(lane.x + 2.0, lane.bottom() - 20.0) > 0x58,
+            "{:x}",
+            bright(lane.x + 2.0, lane.bottom() - 20.0)
+        );
     }
 
     /// Sending names the arranger, in the tool's hint and in the answer.
@@ -4625,7 +6468,10 @@ mod tests {
         let mut l = logic();
         let (x, y) = centre(&l, Target::Tool(17));
         let hint = l.hover_hint(x, y);
-        assert!(hint.contains("arranger") && !hint.contains("playlist"), "{hint}");
+        assert!(
+            hint.contains("arranger") && !hint.contains("playlist"),
+            "{hint}"
+        );
         l.sent(true, AudioTo::Playlist);
         assert_eq!(l.hint, "Sent to the arranger");
     }
@@ -4640,7 +6486,12 @@ mod tests {
             l.pick(&MenuReq::Main(MenuId::Tools), Cmd::Tool(t), 0.0, 0.0);
             paint(&mut l);
             assert!(l.view.amp.is_some(), "{t:?} opens");
-            let amp: Vec<Target> = l.hits.iter().map(|h| h.t).filter(|t| matches!(t, Target::Amp(_))).collect();
+            let amp: Vec<Target> = l
+                .hits
+                .iter()
+                .map(|h| h.t)
+                .filter(|t| matches!(t, Target::Amp(_)))
+                .collect();
             for (i, a) in amp.iter().enumerate() {
                 assert!(!amp[i + 1..].contains(a), "{t:?}: {a:?} twice");
             }
@@ -4660,9 +6511,15 @@ mod tests {
             pixels(l, 1.0)
         };
         let info = l.layout().info;
-        let (free, title) = (Rect::new(160.0, info.y, 33.0, info.h), Rect::new(194.0, info.y, 150.0, info.h));
+        let (free, title) = (
+            Rect::new(160.0, info.y, 33.0, info.h),
+            Rect::new(194.0, info.y, 150.0, info.h),
+        );
         let host = shot(&mut l, 0, 44100);
-        assert!(inside(&host, free) == inside(&shot(&mut l, 44100, 44100), free), "the host's rate until the take has one");
+        assert!(
+            inside(&host, free) == inside(&shot(&mut l, 44100, 44100), free),
+            "the host's rate until the take has one"
+        );
         // At 1 kHz the 1GB limit leaves 2236:57: narrowed and cut, it stays out of TITLE's room.
         assert!(inside(&shot(&mut l, 0, 1000), title) == inside(&host, title));
     }
@@ -4671,12 +6528,21 @@ mod tests {
     #[test]
     fn a_long_title_ends_in_an_ellipsis() {
         let mut l = logic();
-        l.doc(|d| d.load(sine(1000), "C:/x/An extremely long sample file name that keeps going and going.wav"));
+        l.doc(|d| {
+            d.load(
+                sine(1000),
+                "C:/x/An extremely long sample file name that keeps going and going.wav",
+            )
+        });
         let (w, px) = pixels(&mut l, 1.0);
         let info = l.layout().info;
         let rows = info.y as usize + 2..info.bottom() as usize - 2;
         // Ink: unlike the info row's plain background left of the title.
-        let ink = |x: usize| rows.clone().filter(|&y| px[y * w + x] != px[y * w + 196]).collect::<Vec<_>>();
+        let ink = |x: usize| {
+            rows.clone()
+                .filter(|&y| px[y * w + x] != px[y * w + 196])
+                .collect::<Vec<_>>()
+        };
         let last = (198..348).rev().find(|&x| !ink(x).is_empty()).unwrap();
         for x in last - 1..=last {
             let i = ink(x);
@@ -4687,7 +6553,9 @@ mod tests {
     #[test]
     #[ignore]
     fn render_editor() {
-        let Some(dir) = std::env::var_os("TESLA_PNG") else { return };
+        let Some(dir) = std::env::var_os("TESLA_PNG") else {
+            return;
+        };
         let save = |l: &mut Logic, name: &str, scale: f32| {
             let (w, h) = l.size();
             let (w, h) = ((w as f32 * scale) as u32, (h as f32 * scale) as u32);
@@ -4699,7 +6567,8 @@ mod tests {
             for (o, p) in pm.data_mut().chunks_mut(4).zip(&px) {
                 o.copy_from_slice(&[(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]);
             }
-            pm.save_png(std::path::Path::new(&dir).join(format!("{name}.png"))).unwrap();
+            pm.save_png(std::path::Path::new(&dir).join(format!("{name}.png")))
+                .unwrap();
         };
         let mut l = logic();
         save(&mut l, "tesla_empty", 1.0);
@@ -4711,8 +6580,12 @@ mod tests {
             save(&mut r, "tesla_file_x2", 2.0);
         }
         let n = 88200;
-        let l_ch: Vec<f32> = (0..n).map(|i| (i as f32 * 0.03).sin() * 0.8 * (-(i as f32) / 30000.0).exp()).collect();
-        let r_ch: Vec<f32> = (0..n).map(|i| (i as f32 * 0.071).sin() * 0.4 * (1.0 - i as f32 / n as f32)).collect();
+        let l_ch: Vec<f32> = (0..n)
+            .map(|i| (i as f32 * 0.03).sin() * 0.8 * (-(i as f32) / 30000.0).exp())
+            .collect();
+        let r_ch: Vec<f32> = (0..n)
+            .map(|i| (i as f32 * 0.071).sin() * 0.4 * (1.0 - i as f32 / n as f32))
+            .collect();
         let mut s = Sample::from_channels(44100, vec![l_ch, r_ch], Format::Float32);
         s.add_cue("kick", 0, None);
         s.add_cue("verse", 20000, Some(30000));
@@ -4734,23 +6607,48 @@ mod tests {
         });
         save(&mut l, "tesla_envelope", 1.0);
         l.doc(|d| d.view.mode = 0);
-        l.pick(&MenuReq::Main(MenuId::Tools), Cmd::Tool(ToolCmd::Reverb), 0.0, 0.0);
+        l.pick(
+            &MenuReq::Main(MenuId::Tools),
+            Cmd::Tool(ToolCmd::Reverb),
+            0.0,
+            0.0,
+        );
         save(&mut l, "tesla_reverb", 1.0);
         l.view.amp = None;
-        l.pick(&MenuReq::Main(MenuId::Tools), Cmd::Tool(ToolCmd::Equalize), 0.0, 0.0);
+        l.pick(
+            &MenuReq::Main(MenuId::Tools),
+            Cmd::Tool(ToolCmd::Equalize),
+            0.0,
+            0.0,
+        );
         if let Some(a) = l.view.amp.as_mut() {
             a.curve.insert(0.2, 0.75);
             a.curve.insert(0.8, 0.3);
         }
         save(&mut l, "tesla_equalize", 1.0);
         l.view.amp = None;
-        l.pick(&MenuReq::Main(MenuId::Tools), Cmd::Tool(ToolCmd::Blur), 0.0, 0.0);
+        l.pick(
+            &MenuReq::Main(MenuId::Tools),
+            Cmd::Tool(ToolCmd::Blur),
+            0.0,
+            0.0,
+        );
         save(&mut l, "tesla_blur", 1.0);
         l.view.amp = None;
         l.doc(|d| d.select(0, 20000));
-        l.pick(&MenuReq::Main(MenuId::Tools), Cmd::Tool(ToolCmd::AcquireNoise), 0.0, 0.0);
+        l.pick(
+            &MenuReq::Main(MenuId::Tools),
+            Cmd::Tool(ToolCmd::AcquireNoise),
+            0.0,
+            0.0,
+        );
         l.doc(|d| d.sel = None);
-        l.pick(&MenuReq::Main(MenuId::Tools), Cmd::Tool(ToolCmd::CleanUp), 0.0, 0.0);
+        l.pick(
+            &MenuReq::Main(MenuId::Tools),
+            Cmd::Tool(ToolCmd::CleanUp),
+            0.0,
+            0.0,
+        );
         if let Some(c) = l.view.amp.as_mut().and_then(|u| u.clean.as_mut()) {
             c.declip = true;
             c.declick = true;
@@ -4763,7 +6661,12 @@ mod tests {
             let n = d.frames();
             d.env.move_point(env::VOLUME, n, 1, n as f64 / 2.0, 0.85);
         });
-        l.pick(&MenuReq::Main(MenuId::Tools), Cmd::Tool(ToolCmd::EnvDialog(EnvTool::SmoothUp)), 0.0, 0.0);
+        l.pick(
+            &MenuReq::Main(MenuId::Tools),
+            Cmd::Tool(ToolCmd::EnvDialog(EnvTool::SmoothUp)),
+            0.0,
+            0.0,
+        );
         save(&mut l, "tesla_env_smooth_up", 1.0);
         l.view.amp = None;
         // Smooth points, and the first downbeat on a Bar : Beat : Tick ruler.
@@ -4781,21 +6684,48 @@ mod tests {
             d.env = env::Envs::default();
         });
         // Vocal denoise / isolator and Deverb.
-        l.pick(&MenuReq::Main(MenuId::Tools), Cmd::Tool(ToolCmd::VocalIsolate), 0.0, 0.0);
+        l.pick(
+            &MenuReq::Main(MenuId::Tools),
+            Cmd::Tool(ToolCmd::VocalIsolate),
+            0.0,
+            0.0,
+        );
         l.set_amp_value(AmpCtl::VoiceMix, 0.6);
         save(&mut l, "tesla_vocal_isolator", 1.0);
         l.view.amp = None;
-        l.pick(&MenuReq::Main(MenuId::Tools), Cmd::Tool(ToolCmd::Deverb), 0.0, 0.0);
+        l.pick(
+            &MenuReq::Main(MenuId::Tools),
+            Cmd::Tool(ToolCmd::Deverb),
+            0.0,
+            0.0,
+        );
         save(&mut l, "tesla_deverb", 1.0);
         save(&mut l, "tesla_deverb_x2", 2.0);
         l.view.amp = None;
-        l.pick(&MenuReq::Main(MenuId::Tools), Cmd::Tool(ToolCmd::Amp), 0.0, 0.0);
+        l.pick(
+            &MenuReq::Main(MenuId::Tools),
+            Cmd::Tool(ToolCmd::Amp),
+            0.0,
+            0.0,
+        );
         save(&mut l, "tesla_amp", 1.0);
         l.view.amp = None;
-        l.pick(&MenuReq::Main(MenuId::Tools), Cmd::Tool(ToolCmd::Stretch), 0.0, 0.0);
+        l.pick(
+            &MenuReq::Main(MenuId::Tools),
+            Cmd::Tool(ToolCmd::Stretch),
+            0.0,
+            0.0,
+        );
         l.set_amp_value(AmpCtl::Pitch, 0.125);
         l.set_amp_value(AmpCtl::Time, 0.25);
-        l.view.amp.as_mut().unwrap().stretch.as_mut().unwrap().preserve = true;
+        l.view
+            .amp
+            .as_mut()
+            .unwrap()
+            .stretch
+            .as_mut()
+            .unwrap()
+            .preserve = true;
         save(&mut l, "tesla_stretch", 1.0);
         save(&mut l, "tesla_stretch_x2", 2.0);
         l.view.amp = None;
@@ -4804,16 +6734,28 @@ mod tests {
         let mut r = tools::Rng::new(11);
         let mut x = vec![0f32; 4 * 44100];
         for k in 0..16 {
-            let (at, amp, decay) = (k * x.len() / 16, if k % 4 == 0 { 0.9 } else { 0.35 }, if k % 4 == 0 { 3000.0 } else { 600.0 });
+            let (at, amp, decay) = (
+                k * x.len() / 16,
+                if k % 4 == 0 { 0.9 } else { 0.35 },
+                if k % 4 == 0 { 3000.0 } else { 600.0 },
+            );
             for i in 0..8000.min(x.len() - at) {
                 x[at + i] += r.gauss() as f32 * amp * (-(i as f32) / decay).exp() * 0.5;
             }
         }
-        load(&mut b, Sample::from_channels(44100, vec![x.clone(), x], Format::Float32));
+        load(
+            &mut b,
+            Sample::from_channels(44100, vec![x.clone(), x], Format::Float32),
+        );
         b.pick(&MenuReq::Slice, Cmd::Tool(ToolCmd::AutoSlice(1)), 0.0, 0.0);
         save(&mut b, "tesla_slices", 1.0);
         // Drum(loop) stretch over the sliced loop, and the noise threshold's mark.
-        b.pick(&MenuReq::Main(MenuId::Tools), Cmd::Tool(ToolCmd::DrumStretch), 0.0, 0.0);
+        b.pick(
+            &MenuReq::Main(MenuId::Tools),
+            Cmd::Tool(ToolCmd::DrumStretch),
+            0.0,
+            0.0,
+        );
         b.set_amp_value(AmpCtl::Time, 0.25);
         save(&mut b, "tesla_drum_stretch", 1.0);
         b.close_amp(true);

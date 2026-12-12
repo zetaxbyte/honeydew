@@ -7,7 +7,7 @@
 //!
 // spec: plugins/lemon-pulp-filter.md §4, plugins/image-line-curves.md
 
-use os_dsp::curve::{Curve, Point, MAP};
+use os_dsp::curve::{Curve, MAP, Point};
 
 /// The points' times: the summed distances up to each point.
 pub fn times(c: &Curve) -> Vec<f64> {
@@ -43,7 +43,11 @@ pub fn move_point(c: &mut Curve, i: usize, t: f64, level: f32, slide: bool) {
     let t = if i == 0 || last_fixed {
         ts[i]
     } else {
-        let hi = if slide || i + 1 == n { f64::INFINITY } else { ts[i + 1] };
+        let hi = if slide || i + 1 == n {
+            f64::INFINITY
+        } else {
+            ts[i + 1]
+        };
         t.clamp(ts[i - 1], hi)
     };
     let t = if c.kind == MAP { t.min(1.0) } else { t };
@@ -63,7 +67,11 @@ pub fn insert_point(c: &mut Curve, t: f64, level: f32) -> usize {
     let t = if c.kind == MAP { t.min(1.0) } else { t };
     let i = ts.iter().rposition(|&x| x <= t).map_or(1, |k| k + 1).max(1);
     let prev = ts[i - 1];
-    let p = Point { dist: (t - prev).max(0.0) as f32, level: level.clamp(0.0, 1.0), ..Point::default() };
+    let p = Point {
+        dist: (t - prev).max(0.0) as f32,
+        level: level.clamp(0.0, 1.0),
+        ..Point::default()
+    };
     if i < ts.len() {
         c.points[i].dist = (ts[i] - t).max(0.0) as f32;
     }
@@ -111,7 +119,11 @@ pub fn set_mode(c: &mut Curve, i: usize, mode: u8) {
 
 /// Turns the loop start (`sustain` false) or the sustain point on at point `i`, or off when it is there.
 pub fn toggle_marker(c: &mut Curve, i: usize, sustain: bool) {
-    let m = if sustain { &mut c.sustain } else { &mut c.loop_start };
+    let m = if sustain {
+        &mut c.sustain
+    } else {
+        &mut c.loop_start
+    };
     *m = if *m == i as i32 { -1 } else { i as i32 };
     done(c);
 }
@@ -132,7 +144,17 @@ pub fn flip(c: &mut Curve) {
 
 /// A flat curve at `level` over one unit (a map: from 0 to 1).
 pub fn reset(c: &mut Curve, level: f32) {
-    c.points = vec![Point { level, ..Point::default() }, Point { dist: 1.0, level, ..Point::default() }];
+    c.points = vec![
+        Point {
+            level,
+            ..Point::default()
+        },
+        Point {
+            dist: 1.0,
+            level,
+            ..Point::default()
+        },
+    ];
     c.loop_start = -1;
     c.sustain = -1;
     done(c);
