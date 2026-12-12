@@ -47,7 +47,14 @@ pub fn prepare(type_id: u16, key: u32, value: f32) {
 /// A setting that is on the screen and in the engine but not in the song (a Multiband's soloed band, a module's
 /// key-learn: UI state): a new engine starts without it, so `AudioLink` sends it again.
 pub fn screen_only(type_id: u16, key: u32) -> bool {
-    (type_id == 36 && key == MULTIBAND_SOLO_BAND) || key == honeydew_audio::instrument::KEY_LEARN
+    (type_id == 36 && key == MULTIBAND_SOLO_BAND)
+        || (type_id == 1
+            && matches!(
+                key,
+                honeydew_audio::dw_sampler::IMG_AUDITION
+                    | honeydew_audio::dw_sampler::IMG_AUDITION_TIME
+            ))
+        || key == honeydew_audio::instrument::KEY_LEARN
 }
 
 /// Every module's saved settings as `(channel, instance_id, key, value)`, each module's in key order: what a build
@@ -130,6 +137,22 @@ mod tests {
     use super::super::SongAudioEngine;
     use crate::panels::cstm::{MULTIBAND_SOLO_BAND, cstm_from_settings};
     use crate::song::{ChannelKind, Song, SynthKind};
+
+    #[test]
+    fn dw_sampler_spectrum_state_is_screen_only() {
+        assert!(super::screen_only(
+            1,
+            honeydew_audio::dw_sampler::IMG_AUDITION
+        ));
+        assert!(super::screen_only(
+            1,
+            honeydew_audio::dw_sampler::IMG_AUDITION_TIME
+        ));
+        assert!(!super::screen_only(
+            2,
+            honeydew_audio::dw_sampler::IMG_AUDITION
+        ));
+    }
 
     const RATE: f32 = 8_000.0;
     /// Channel 1's modules: its MiniSynth is 2, then the Pitcher and the Multiband.

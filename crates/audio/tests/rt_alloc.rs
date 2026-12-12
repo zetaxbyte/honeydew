@@ -574,7 +574,7 @@ fn gmsynth_fx_slots_never_allocate_on_the_audio_thread() {
 /// zone and a one-shot mono one, with transport, bend, reset and all-notes-off between blocks.
 #[test]
 fn dw_sampler_never_allocates_on_the_audio_thread() {
-    use honeydew_audio::dw_sampler::{DwSampler, DwZone};
+    use honeydew_audio::dw_sampler::{DwSampler, DwZone, PARAMS};
     use honeydew_audio::dwp::{Midi, Zone};
     use honeydew_audio::instrument::Instrument;
     use honeydew_audio::sample::SampleData;
@@ -623,9 +623,10 @@ fn dw_sampler_never_allocates_on_the_audio_thread() {
     );
     let (mut left, mut right) = (vec![0.0; 1024], vec![0.0; 1024]);
     let mut beat = 0.0;
+    let mut img_energy = 0.0_f64;
     let calls = allocator_calls(|| {
-        for round in 0..34 * 6 {
-            let (index, step) = (round % 34, round / 34);
+        for round in 0..PARAMS * 6 {
+            let (index, step) = (round % PARAMS, round / PARAMS);
             dw.set_parameter(index, step as f32 / 5.0);
             match round % 7 {
                 0 => dw.note_on(40 + (round % 40) as u8, 0.9, 0.3),
@@ -652,8 +653,49 @@ fn dw_sampler_never_allocates_on_the_audio_thread() {
                     .all(|s| s.is_finite())
             );
         }
+        // Keep IMG audible while every appended control moves. The general sweep can disable the instrument
+        // or silence its envelopes; this pass proves the grain/filter/seek branches themselves allocate nothing.
+        dw.reset();
+        for (param, value) in [
+            (0, 1.0),
+            (1, 0.0),
+            (3, 0.5),
+            (4, 0.5),
+            (5, 1.0),
+            (6, 1.0),
+            (12, 1.0),
+            (16, 0.0),
+            (21, 0.5),
+            (26, 0.5),
+            (31, 0.5),
+            (37, 1.0),
+        ] {
+            dw.set_parameter(param, value);
+        }
+        for round in 0..96 {
+            for param in 38..PARAMS {
+                dw.set_parameter(param, ((round + param) % 7) as f32 / 6.0);
+            }
+            if round % 8 == 0 {
+                dw.note_on(60, 1.0, 0.5);
+            }
+            dw.set_parameter(34, (round % 5) as f32 / 4.0);
+            dw.process(
+                &mut left,
+                &mut right,
+                ProcessContext {
+                    sample_rate: SAMPLE_RATE,
+                    tempo_bpm: 120.0,
+                    start_beat: 0.0,
+                    playing: true,
+                },
+            );
+            assert!(left.iter().chain(&right).all(|value| value.is_finite()));
+            img_energy += left.iter().map(|value| f64::from(value.abs())).sum::<f64>();
+        }
     });
     assert_eq!(calls, 0, "allocator calls on the audio thread");
+    assert!(img_energy > 1.0, "the counted IMG path was silent");
 }
 
 /// The 3x Osc scheduler's fixed pools drop what does not fit, without panicking or allocating: 60 keys × 10 echoes ask

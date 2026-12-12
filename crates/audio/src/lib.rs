@@ -39,6 +39,7 @@ pub mod playback;
 mod reverbs;
 pub mod sample;
 pub mod sample_edit;
+pub mod sample_image;
 pub mod sequencer;
 pub mod sfz;
 pub mod slicer;

@@ -85,7 +85,7 @@ fn instruments_take_the_card_heights_of_their_table() {
     // By type id.
     let table = [
         (0, "MiniSynth", 8.5),
-        (1, "DW Sampler", 7.5),
+        (1, "DW Sampler", 13.0),
         (2, "GMSynth", 9.5),
         (19, "Transistor Bass", 7.0),
         (23, "SuperSaw", 9.0),
@@ -1477,7 +1477,7 @@ fn the_module_area_of_an_instrument_card_is_16_96_u_by_h_minus_2_01_u() {
     // At U = 100 a 17 U card's module area is 16.96 U × (H − 2.01) U, 2 px in and 1 px under the header.
     for (id, h) in [
         (0, 8.5),
-        (1, 7.5),
+        (1, 13.0),
         (2, 9.5),
         (19, 7.0),
         (23, 9.0),
@@ -1653,7 +1653,7 @@ fn a_new_synth_channel_shows_its_instrument_card() {
     let rig = Rig::synth(SynthKind::DwSampler);
     let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
     let card = rig.cards()[0];
-    assert_eq!(card.height(), (7.5 * U).floor());
+    assert_eq!(card.height(), (13.0 * U).floor());
     // The name: 12 pt, 0.25 U past the toggle and the icon.
     let name = rig.text("DW Sampler");
     assert_eq!(rig.font_size("DW Sampler"), m.font_id(FontSize::Pt12).size);
@@ -1678,7 +1678,7 @@ fn a_new_synth_channel_shows_its_instrument_card() {
     ]));
     // The body is the DW Sampler panel in the module area, its own tab strip on top; the card draws no strip and no
     // placeholder.
-    let area = content_rect(card, 7.5, U);
+    let area = content_rect(card, 13.0, U);
     let tab = rig.text("SAMPLE");
     assert!(area.contains(tab.center()), "{tab:?} in {area:?}");
     let fill = theme_by_id(0).colors.control_fill.to_color32();

@@ -982,7 +982,11 @@ fn a_panel_setting_saved_and_opened_again_is_in_the_modules_cstm() {
     rig.slide_rack();
     rig.frame(vec![]);
     // The DW Sampler's `PB Range` (SAMPLE page), up a quarter of its range.
-    let content = content_rect(layout(&rig, 1).cards[0], 7.5, U);
+    let content = content_rect(
+        layout(&rig, 1).cards[0],
+        crate::ui::rack::ui_height(1).unwrap(),
+        U,
+    );
     let module = rig.app.song.channels[1].rack.modules[0].clone();
     let panel = panels::panel_for(1).unwrap();
     let placed = panels::place(panel, &module, &PanelState::default(), content, U);
@@ -1191,12 +1195,12 @@ fn copy_rack(rig: &mut Rig, channel: usize) {
 fn copy_rack_then_paste_adds_the_whole_rack_to_another_channel_with_no_undo_step() {
     let mut rig = Rig::with_synth();
     // The synth channel: Arpeggiator, MiniSynth, Distortion with its Drive at 0.9.
-    let rack = &mut rig.app.song.channels[1].rack;
+    let source_rack = &mut rig.app.song.channels[1].rack;
     for t in [51, 6] {
-        add_module(rack, t, InsertAt::End);
+        add_module(source_rack, t, InsertAt::End);
     }
-    rack.modules[2].params[1] = 0.9;
-    // A DW Sampler channel: its card leaves `Add Module` on screen.
+    source_rack.modules[2].params[1] = 0.9;
+    // A DW Sampler channel, including its expanded IMG section.
     rig.app
         .add_channel(ChannelKind::Synth(SynthKind::DwSampler), 0);
     rig.open_rack(1);
@@ -1211,7 +1215,8 @@ fn copy_rack_then_paste_adds_the_whole_rack_to_another_channel_with_no_undo_step
     // Into the DW Sampler channel from `+`: appended at the bottom, in order, with fresh ids and the settings.
     rig.open_rack(2);
     rig.slide_rack();
-    rig.click(layout(&rig, 2).add_module.center());
+    rig.wheel(pos2(rack().right() - U, 250.0), -300.0);
+    rig.click_id(rack_id(2).with("add module"));
     let paste = browser_row(&mut rig, 0).expect("Paste");
     rig.click(paste.center());
     assert_eq!(rig.overlays(), [Overlay::Rack(2)]);
@@ -2286,6 +2291,8 @@ fn a_pick_lands_on_its_module_when_a_channel_is_inserted_before_it_applies() {
 #[test]
 fn a_tap_outside_while_a_pick_loads_closes_the_picker_once_the_pick_lands_and_opens_nothing() {
     let mut rig = with_dw_files();
+    // Keep both preset buttons visible on this small test surface while the pick blocks further scrolling.
+    rig.app.song.channels[DW].rack.modules[0].minimized = true;
     // A Distortion under the DW Sampler, with its own preset button.
     add_module(&mut rig.app.song.channels[DW].rack, 6, InsertAt::End);
     rig.app.song_edited(SongEdit::Final, 0);
@@ -2324,7 +2331,11 @@ fn a_knob_move_sets_the_kept_init_value_a_save_writes() {
     rig.take();
     // Attack (p1), dragged up, not recording: its init value follows; Release's stays.
     let module = dw_module(&rig);
-    let content = content_rect(layout(&rig, DW).cards[0], 7.5, U);
+    let content = content_rect(
+        layout(&rig, DW).cards[0],
+        crate::ui::rack::ui_height(1).unwrap(),
+        U,
+    );
     let panel = panels::panel_for(1).unwrap();
     let placed = panels::place(panel, &module, &PanelState::default(), content, U);
     let slider = placed
@@ -2353,6 +2364,120 @@ fn a_knob_move_sets_the_kept_init_value_a_save_writes() {
     crate::panels::cstm::load_dw_programs(&mut song, &|p| (*p == keys).then(|| program.clone()));
     let module = &song.channels[DW].rack.modules[0];
     assert_eq!((module.params[1], module.params[2]), (attack, 0.8));
+}
+
+#[test]
+fn dw_img_controls_edit_the_same_sampler_live_without_rebuilding_its_sample() {
+    let mut rig = with_dw_files();
+    rig.app.files.saved();
+    let steps = rig.app.history.steps();
+    let id = instance_id(&rig, DW, 0);
+    let source = dw_module(&rig).file.custom_data;
+    // Bring the appended IMG section into view on the phone-sized test surface.
+    rig.wheel(pos2(rack().right() - U, 250.0), -180.0);
+    for _ in 0..20 {
+        rig.frame(vec![]);
+    }
+    rig.take();
+    for (control, param) in [
+        (61100_u32, 34),
+        (61200, 35),
+        (62100, 36),
+        (62200, 37),
+        (61010, 38),
+        (61020, 39),
+        (61210, 41),
+        (62020, 43),
+        (63040, 46),
+        (63050, 47),
+    ] {
+        let control = rack_id(DW).with(("module panel", id)).with(control);
+        let rect = rig.ctx.read_response(control).unwrap().rect;
+        let from = rect.center();
+        assert!(
+            rack().contains(from),
+            "IMG control {param} is reachable: {rect:?}"
+        );
+        let before = dw_module(&rig).params[param];
+        rig.press(from);
+        rig.drag_to(from - vec2(0.0, 80.0));
+        rig.release(from - vec2(0.0, 80.0));
+        let value = dw_module(&rig).params[param];
+        assert!(value > before, "IMG param {param}: {before} -> {value}");
+        let sent = rig.take();
+        assert!(
+            sent.iter()
+                .any(|command| command == &format!("SetParam {DW} {id} {param} {value:.3}")),
+            "IMG control reaches its sampler: {sent:?}"
+        );
+        assert!(
+            sent.iter()
+                .all(|command| !command.starts_with("ReplaceSong")),
+            "{sent:?}"
+        );
+    }
+    // The compact faceplate paints the captions itself. Each whole native menu rectangle must stay clickable;
+    // allowing the native caption to consume it would leave the visible dropdown disconnected from its input.
+    for (control, param, item, count) in [
+        (61030_u32, 40, 3, 4),
+        (62010, 42, 4, 7),
+        (63010, 44, 6, 7),
+        (63020, 45, 2, 4),
+    ] {
+        let control = rack_id(DW).with(("module panel", id)).with(control);
+        let rect = rig.ctx.read_response(control).unwrap().rect;
+        assert!(
+            rect.width() >= 1.5 * U,
+            "IMG menu {param} has a usable hit target: {rect:?}"
+        );
+        assert!(
+            rack().contains(rect.center()),
+            "IMG menu {param} is reachable: {rect:?}"
+        );
+        rig.click(rect.center());
+        rig.frame(vec![]);
+        rig.click_id(control.with("item popup").with((0_usize, item)));
+        let value = crate::params::menu_value(item, count);
+        assert_eq!(dw_module(&rig).params[param], value, "IMG menu {param}");
+        let sent = rig.take();
+        assert!(
+            sent.iter()
+                .any(|command| command == &format!("SetParam {DW} {id} {param} {value:.3}")),
+            "IMG menu reaches its sampler: {sent:?}"
+        );
+        assert!(
+            sent.iter()
+                .all(|command| !command.starts_with("ReplaceSong")),
+            "{sent:?}"
+        );
+    }
+    // Switching IMG off restores the normal sampler without losing the processed settings or source.
+    let mode = rack_id(DW).with(("module panel", id)).with(60001_u32);
+    let rect = rig.ctx.read_response(mode).unwrap().rect;
+    assert!(
+        rack().contains(rect.center()),
+        "IMG mode is reachable: {rect:?}"
+    );
+    let img_settings = dw_module(&rig).params[34..48].to_vec();
+    for value in [0.0, 1.0] {
+        rig.click(rect.center());
+        assert_eq!(dw_module(&rig).params[48], value);
+        assert_eq!(dw_module(&rig).params[34..48], img_settings);
+        let sent = rig.take();
+        assert!(
+            sent.iter()
+                .any(|command| command == &format!("SetParam {DW} {id} 48 {value:.3}")),
+            "IMG mode reaches its sampler: {sent:?}"
+        );
+        assert!(
+            sent.iter()
+                .all(|command| !command.starts_with("ReplaceSong")),
+            "{sent:?}"
+        );
+    }
+    assert_eq!(dw_module(&rig).file.custom_data, source);
+    assert_eq!(rig.app.history.steps(), steps);
+    assert!(rig.app.files.modified());
 }
 
 #[test]

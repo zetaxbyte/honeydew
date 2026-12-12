@@ -751,9 +751,18 @@ impl Slots {
             // A focus container, for `showRack`.
             Overlay::Rack(channel) => {
                 let held = self.roll_clip(*channel);
+                let piano_roll_key = self.piano_roll.preview_key(*channel);
                 let (id, rect) = (egui::Id::new(crate::ui::focus::RACK), app.regions.rack);
                 crate::ui::focus::container(ui, id, rect, |ui| {
-                    rack::show(&mut self.rack, ui, app, *channel, &mut self.clipboard, held)
+                    rack::show(
+                        &mut self.rack,
+                        ui,
+                        app,
+                        *channel,
+                        &mut self.clipboard,
+                        held,
+                        piano_roll_key,
+                    )
                 })
             }
             Overlay::ModulesBrowser { channel, at } => modules_browser::show(

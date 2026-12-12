@@ -4604,9 +4604,10 @@ mod tests {
         rig.app.navigate(Nav::Open(Overlay::Rack(1)));
         rig.frame(vec![]);
         rig.frame(vec![]);
-        for name in [1, 9].map(crate::ui::rack::module_name) {
-            assert!(rig.painted(name), "{name}");
-        }
+        assert!(rig.painted(crate::ui::rack::module_name(1)));
+        // The sample's IMG panel makes the instrument taller; the Filter follows it down the scrollable rack.
+        rig.wheel(pos2(1050.0, 250.0), -250.0);
+        assert!(rig.painted(crate::ui::rack::module_name(9)));
         // Showing it changes nothing: no unsaved changes.
         rig.edit(2);
         rig.slide_split();

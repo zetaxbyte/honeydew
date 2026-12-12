@@ -255,6 +255,9 @@ fn check(spec: &ModuleSpec, panel: &Panel) -> Vec<String> {
                 Widget::Tabs | Widget::Text | Widget::Display | Widget::Spacer | Widget::Separator,
                 [None, _],
             ) => {}
+            // An interactive module display can drive one continuous parameter and report its touch, like a knob.
+            (Widget::Display, [Some((_, Some(Continuous { .. }))), None])
+                if leaf.draw.is_some() => {}
             (Widget::Spinner | Widget::MenuButton, _) => out.push(format!(
                 "{what}: spinner items {:?} with {params:?}",
                 leaf.items

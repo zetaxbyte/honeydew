@@ -1008,6 +1008,171 @@ fn written_cstm(module: &honeydew::song::ModuleInstance) -> Vec<u8> {
 }
 
 #[test]
+fn dw_sampler_img_controls_and_automation_survive_projects_and_presets() {
+    use honeydew::flm::{read_preset, read_rack, write_preset, write_rack};
+
+    let mut song = Song::default();
+    song.add_channel(ChannelKind::Synth(SynthKind::DwSampler));
+    let channel = &mut song.channels[1];
+    let module = &mut channel.rack.modules[0];
+    let id = module.instance_id;
+    module.params[1] = 0.2;
+    module.params[3] = 0.75;
+    module.params[34..].copy_from_slice(&[
+        0.3,
+        0.25,
+        0.75,
+        0.8,
+        0.2,
+        0.6,
+        1.0,
+        0.7,
+        2.0 / 3.0,
+        0.4,
+        5.0 / 6.0,
+        2.0 / 3.0,
+        0.8,
+        0.9,
+        0.0,
+        1.0,
+    ]);
+    // Keep the source sample attached to the same instrument alongside the IMG controls.
+    module.file.custom_data = Some(
+        [
+            &b"10WD"[..],
+            &cstm_chunk(b"MIDI", &[2, 0]),
+            &dw_path_chunk(
+                b"PATh",
+                b"@L@\0My Samples/Voice.wav",
+                &floats(module.params[1], module.params[2]),
+            ),
+        ]
+        .concat(),
+    );
+    let expected = module.clone();
+    for (param, value) in (34..=49).zip([
+        0.6,
+        0.5,
+        0.25,
+        1.0,
+        0.4,
+        0.75,
+        2.0 / 3.0,
+        0.3,
+        1.0,
+        0.8,
+        0.0,
+        1.0 / 3.0,
+        0.1,
+        0.7,
+        1.0,
+        1.0,
+    ]) {
+        channel
+            .add_automation_lane(AutomationTarget {
+                instance_id: id,
+                param,
+            })
+            .add_clip(0, 4.0)
+            .events
+            .push(Event::Automation {
+                pos: 0,
+                value,
+                control: true,
+            });
+    }
+    let loaded = read(&write(&song).unwrap()).unwrap();
+    let module = &loaded.channels[1].rack.modules[0];
+    assert_eq!(module.params, expected.params);
+    assert_eq!(module.file.custom_data, expected.file.custom_data);
+    // Automation is stored as a rounded u16 fraction; .5 and .25 are between representable values.
+    let lanes = &loaded.channels[1].lanes[1..];
+    assert_eq!(lanes.len(), 16);
+    for ((lane, original), param) in lanes.iter().zip(&song.channels[1].lanes[1..]).zip(34..=49) {
+        let Event::Automation { value, .. } = original.clips[0].events[0] else {
+            panic!("automation")
+        };
+        let encoded = (value * 65_535.0).round() as u16;
+        assert_eq!(
+            lane.target,
+            Some(AutomationTarget {
+                instance_id: id,
+                param,
+            })
+        );
+        let mut expected = original.clone();
+        expected.clips[0].events[0] = Event::Automation {
+            pos: 0,
+            value: f32::from(encoded) / 65_535.0,
+            control: true,
+        };
+        assert_eq!(lane, &expected);
+    }
+    assert_eq!(read(&write(&loaded).unwrap()).unwrap(), loaded);
+
+    let preset = read_preset(&write_preset(&expected).unwrap(), Some(1)).unwrap();
+    assert_eq!(preset.params, expected.params);
+    assert_eq!(preset.file.custom_data, expected.file.custom_data);
+    let rack = read_rack(
+        &write_rack(std::slice::from_ref(&expected)).unwrap(),
+        &mut 1,
+    )
+    .unwrap();
+    assert_eq!(rack[0].params, expected.params);
+    assert_eq!(rack[0].file.custom_data, expected.file.custom_data);
+}
+
+#[test]
+fn an_older_dw_sampler_keeps_its_34_params_and_bypasses_img() {
+    use honeydew::flm::{read_preset, read_rack, write_preset, write_rack};
+
+    let mut song = Song::default();
+    song.add_channel(ChannelKind::Synth(SynthKind::DwSampler));
+    let module = &mut song.channels[1].rack.modules[0];
+    module.params[1] = 0.2;
+    module.params[2] = 0.4;
+    module.params[3] = 0.75;
+    module.params[9] = 0.0;
+    module.params[12] = 0.45;
+    module.params[33] = 0.6;
+    module.params.truncate(34);
+    let legacy = module.clone();
+    let mut want = legacy.params.clone();
+    want.extend_from_slice(&[
+        0.0,
+        0.5,
+        0.5,
+        1.0,
+        0.0,
+        0.5,
+        0.0,
+        0.5,
+        0.5,
+        0.5,
+        0.5,
+        1.0 / 3.0,
+        0.5,
+        0.0,
+        0.0,
+        0.0,
+    ]);
+
+    let bytes = write_preset(&legacy).unwrap();
+    let prms = honeydew::flm::chunk::ChunkIter::new(&bytes, "")
+        .map(Result::unwrap)
+        .find(|chunk| chunk.id == *b"PRMS")
+        .unwrap();
+    assert_eq!(prms.payload.len(), 34 * 4, "the fixture predates IMG");
+    let preset = read_preset(&bytes, Some(1)).unwrap();
+    assert_eq!(preset.params, want);
+    let rack = read_rack(&write_rack(&[legacy]).unwrap(), &mut 1).unwrap();
+    assert_eq!(rack[0].params, want);
+    let loaded = read(&write(&song).unwrap()).unwrap();
+    assert_eq!(loaded.channels[1].rack.modules[0].params, want);
+    assert_eq!(read(&write(&loaded).unwrap()).unwrap(), loaded);
+}
+
+#[test]
 fn a_dw_program_saves_its_init_values_as_its_path_floats_not_its_current_ones() {
     use honeydew::flm::read_preset;
     let midi = cstm_chunk(b"MIDI", &[5, 0]);
@@ -1213,4 +1378,85 @@ fn a_project_sample_rate_round_trips_and_the_outputs_own_writes_nothing() {
     let bytes = write(&honeydew::song::Song::default()).unwrap();
     assert!(!bytes.windows(4).any(|w| w == b"HDSR"));
     assert_eq!(read(&bytes).unwrap().sample_rate, 0);
+}
+
+#[test]
+fn an_older_four_control_img_preset_keeps_its_controls_and_adds_neutral_detail_controls() {
+    use honeydew::flm::{read_preset, write_preset};
+    let mut song = Song::default();
+    song.add_channel(ChannelKind::Synth(SynthKind::DwSampler));
+    let module = &mut song.channels[1].rack.modules[0];
+    let defaults = module.params.clone();
+    module.params.truncate(38);
+    module.params[34..].copy_from_slice(&[0.2, 0.4, 0.8, 1.0]);
+    let preset = read_preset(&write_preset(module).unwrap(), Some(1)).unwrap();
+    assert_eq!(&preset.params[..38], module.params);
+    assert_eq!(&preset.params[38..], &defaults[38..]);
+}
+
+#[test]
+fn an_older_fourteen_control_img_defaults_disabled_and_short_loop_off() {
+    use honeydew::flm::{read_preset, read_rack, write_preset, write_rack};
+
+    let mut song = Song::default();
+    song.add_channel(ChannelKind::Synth(SynthKind::DwSampler));
+    let module = &mut song.channels[1].rack.modules[0];
+    module.params.truncate(48);
+    module.params[34] = 0.3;
+    module.params[35] = 0.8;
+    module.params[36] = 0.2;
+    module.params[37] = 1.0;
+    module.params[40] = 1.0;
+    module.params[47] = 0.7;
+    let legacy = module.clone();
+    let mut want = legacy.params.clone();
+    want.push(0.0);
+    want.push(0.0);
+
+    let bytes = write_preset(&legacy).unwrap();
+    let prms = honeydew::flm::chunk::ChunkIter::new(&bytes, "")
+        .map(Result::unwrap)
+        .find(|chunk| chunk.id == *b"PRMS")
+        .unwrap();
+    assert_eq!(
+        prms.payload.len(),
+        48 * 4,
+        "the fixture predates IMG Enable"
+    );
+    assert_eq!(read_preset(&bytes, Some(1)).unwrap().params, want);
+    let rack = read_rack(&write_rack(&[legacy]).unwrap(), &mut 1).unwrap();
+    assert_eq!(rack[0].params, want);
+    let loaded = read(&write(&song).unwrap()).unwrap();
+    assert_eq!(loaded.channels[1].rack.modules[0].params, want);
+    assert_eq!(read(&write(&loaded).unwrap()).unwrap(), loaded);
+}
+
+#[test]
+fn an_older_img_project_defaults_short_loop_to_off() {
+    use honeydew::flm::{read_preset, read_rack, write_preset, write_rack};
+
+    let mut song = Song::default();
+    song.add_channel(ChannelKind::Synth(SynthKind::DwSampler));
+    let module = &mut song.channels[1].rack.modules[0];
+    module.params.truncate(49);
+    let legacy = module.clone();
+    let mut want = legacy.params.clone();
+    want.push(0.0);
+
+    let bytes = write_preset(&legacy).unwrap();
+    let prms = honeydew::flm::chunk::ChunkIter::new(&bytes, "")
+        .map(Result::unwrap)
+        .find(|chunk| chunk.id == *b"PRMS")
+        .unwrap();
+    assert_eq!(
+        prms.payload.len(),
+        49 * 4,
+        "the fixture predates IMG Short Loop"
+    );
+    assert_eq!(read_preset(&bytes, Some(1)).unwrap().params, want);
+    let rack = read_rack(&write_rack(&[legacy]).unwrap(), &mut 1).unwrap();
+    assert_eq!(rack[0].params, want);
+    let loaded = read(&write(&song).unwrap()).unwrap();
+    assert_eq!(loaded.channels[1].rack.modules[0].params, want);
+    assert_eq!(read(&write(&loaded).unwrap()).unwrap(), loaded);
 }

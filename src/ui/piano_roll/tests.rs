@@ -1636,6 +1636,27 @@ mod component {
     }
 
     #[test]
+    fn a_sampler_hold_uses_the_single_selected_roll_note_or_the_last_cursor_key() {
+        let mut rig = Rig::new(vec![n(128, 96.0, 70), n(512, 160.0, 66)]);
+        assert_eq!(rig.roll.preview_key(), 60, "middle C is the initial cursor");
+
+        rig.roll.cursor.1 = 52;
+        rig.roll.selected[1] = true;
+        assert_eq!(
+            rig.roll.preview_key(),
+            66,
+            "one selected note supplies its pitch"
+        );
+
+        rig.roll.selected[0] = true;
+        assert_eq!(
+            rig.roll.preview_key(),
+            52,
+            "a chord selection falls back to the current piano-roll cursor"
+        );
+    }
+
+    #[test]
     fn a_new_note_takes_the_last_lone_note_touched_moved_or_resized() {
         // The remembered note is set whenever one note alone becomes the selection, and after a lone note's move or
         // resize; `Set length` leaves it, `Toggle Slide` sets S.
@@ -2311,6 +2332,11 @@ mod component {
         assert_eq!(
             rig.sounds[1..],
             [(72, None), (71, Some(crate::app::KEY_VELOCITY))]
+        );
+        assert_eq!(
+            rig.roll.preview_key(),
+            71,
+            "the piano-roll key column sets the pitch"
         );
         rig.release(c5 + vec2(0.0, 16.0));
         assert_eq!(rig.sounds.last(), Some(&(71, None)));

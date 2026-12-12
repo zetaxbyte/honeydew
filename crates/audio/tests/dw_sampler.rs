@@ -4,7 +4,11 @@
 use std::sync::Arc;
 
 use honeydew_audio::ProcessContext;
-use honeydew_audio::dw_sampler::{DwSampler, DwZone, VOICES};
+use honeydew_audio::dw_sampler::{
+    DwSampler, DwZone, IMG_AUDITION, IMG_AUDITION_TIME, IMG_COARSE, IMG_ENABLE, IMG_FORM,
+    IMG_FORM_MIX, IMG_FREQ_MODE, IMG_LEVEL_CURVE, IMG_LEVEL_SCALE, IMG_LOOP, IMG_MIX, IMG_SCALE,
+    IMG_SHARP, IMG_SHORT_LOOP, IMG_SPEED, IMG_TIME, PARAMS, VOICES, img_scale, img_speed,
+};
 use honeydew_audio::dwp::{Midi, Zone};
 use honeydew_audio::instrument::Instrument;
 use honeydew_audio::sample::{SampleData, SampleMeta};
@@ -1036,4 +1040,407 @@ fn an_sfz_region_plays_at_its_key_center_tuned_and_from_its_offset() {
             1e-4,
         );
     }
+}
+
+/// A one-shot at its recorded pitch with IMG explicitly enabled.
+fn img_sampler(data: Arc<SampleData>) -> DwSampler {
+    let mut dw = sampler(vec![zone(
+        data,
+        Zone {
+            root: 60,
+            ..Zone::default()
+        },
+    )]);
+    dw.set_parameter(IMG_ENABLE, 1.0);
+    dw
+}
+
+#[test]
+fn spectrum_loop_anchor_drives_piano_notes_and_the_hold_audition_until_time_is_edited() {
+    let data = ramp(16_384);
+    let render_at = |time: Option<f32>| {
+        let mut dw = img_sampler(data.clone());
+        dw.set_parameter(IMG_SHORT_LOOP, 1.0);
+        if let Some(time) = time {
+            dw.set_setting(IMG_AUDITION_TIME, time);
+        }
+        play(&mut dw, 60, 1.0, 4096)
+    };
+    let selected = render_at(Some(0.5));
+    let parameter_time = {
+        let mut dw = img_sampler(data.clone());
+        dw.set_parameter(IMG_SHORT_LOOP, 1.0);
+        dw.set_parameter(IMG_TIME, 0.5);
+        play(&mut dw, 60, 1.0, 4096)
+    };
+    assert_eq!(
+        selected, parameter_time,
+        "the held spectrum position anchors piano notes"
+    );
+    assert_ne!(
+        selected,
+        render_at(None),
+        "the held position differs from the default Time"
+    );
+
+    let mut audition = img_sampler(data.clone());
+    audition.set_setting(IMG_AUDITION_TIME, 0.5);
+    audition.set_setting(IMG_AUDITION, 61.0); // MIDI 60 plus one.
+    assert_eq!(render(&mut audition, 4096).0, selected);
+    audition.all_notes_off();
+    assert!(
+        render(&mut audition, 1024)
+            .0
+            .iter()
+            .any(|&sample| sample != 0.0)
+    );
+    audition.set_setting(IMG_AUDITION, 0.0);
+    let stopped = render(&mut audition, 1024).0;
+    assert!(stopped[100..].iter().all(|&sample| sample == 0.0));
+
+    // An explicit Time edit supersedes the temporary spectrum anchor.
+    audition.set_parameter(IMG_SHORT_LOOP, 1.0);
+    audition.set_parameter(IMG_TIME, 0.0);
+    assert_eq!(play(&mut audition, 60, 1.0, 4096), render_at(None));
+}
+
+#[test]
+fn img_control_laws_have_neutral_centres_and_finite_endpoints() {
+    assert_eq!([0.0, 0.5, 1.0].map(img_speed), [0.0, 1.0, 4.0]);
+    assert_eq!([0.0, 0.5, 1.0].map(img_scale), [0.25, 1.0, 4.0]);
+    assert_eq!((img_speed(f32::NAN), img_scale(f32::INFINITY)), (1.0, 1.0));
+}
+
+#[test]
+fn img_disable_bypasses_all_processing_and_preserves_the_original_short_loop() {
+    let data = sine(750.0, 48_000, 0.025);
+    let program = Zone {
+        root: 60,
+        loop_mode: 2,
+        loop_start: 32,
+        loop_end: 64,
+        ..Zone::default()
+    };
+    for reverse in [0.0, 1.0] {
+        let build = || {
+            let mut dw = sampler(vec![zone(data.clone(), program)]);
+            dw.set_parameter(8, reverse);
+            dw.set_parameter(16, 1.0 / 3.0); // The original DW filter remains active.
+            dw.set_parameter(12, 0.7);
+            dw
+        };
+        let dry = play(&mut build(), 60, 1.0, 8192);
+        let mut bypassed = build();
+        for (param, value) in [
+            (IMG_TIME, 0.75),
+            (IMG_SPEED, 0.0),
+            (IMG_SCALE, 1.0),
+            (IMG_MIX, 1.0),
+            (IMG_COARSE, 1.0),
+            (IMG_LOOP, 1.0),
+            (IMG_SHARP, 1.0),
+            (IMG_LEVEL_CURVE, 0.0),
+            (IMG_LEVEL_SCALE, 1.0),
+            (IMG_FREQ_MODE, 0.0),
+            (IMG_FORM, 1.0),
+            (IMG_FORM_MIX, 1.0),
+            (IMG_ENABLE, 0.0),
+        ] {
+            bypassed.set_parameter(param, value);
+        }
+        assert_eq!(play(&mut bypassed, 60, 1.0, 8192), dry);
+    }
+}
+
+#[test]
+fn img_enable_can_switch_a_held_note_to_dw_and_restore_its_saved_img_settings() {
+    let data = sample(
+        48_000,
+        (0..48_000)
+            .map(|i| if i < 24_000 { 0.25 } else { -0.5 })
+            .collect(),
+    );
+    let mut dw = img_sampler(data);
+    dw.set_parameter(IMG_TIME, 0.75);
+    dw.set_parameter(IMG_SPEED, 0.0);
+    dw.set_parameter(IMG_MIX, 1.0);
+    assert_eq!(play(&mut dw, 60, 1.0, 4096), vec![-0.5; 4096]);
+    dw.set_parameter(IMG_ENABLE, 0.0);
+    assert_eq!(render(&mut dw, 4096).0, vec![0.25; 4096]);
+    dw.set_parameter(IMG_ENABLE, 1.0);
+    assert_eq!(render(&mut dw, 4096).0, vec![-0.5; 4096]);
+    dw.set_parameter(IMG_ENABLE, 0.0);
+    let tail = render(&mut dw, 48_000).0;
+    assert!(
+        tail[40_000..].iter().all(|&v| v == 0.0),
+        "DW keeps its one-shot end"
+    );
+}
+
+#[test]
+fn img_enable_matches_the_native_text_toggle_at_any_nonzero_value() {
+    let data = sample(
+        48_000,
+        (0..48_000)
+            .map(|i| if i < 24_000 { 0.25 } else { -0.5 })
+            .collect(),
+    );
+    for (value, expected) in [(0.0, 0.25), (0.01, -0.5), (0.5, -0.5), (1.0, -0.5)] {
+        let mut dw = img_sampler(data.clone());
+        dw.set_parameter(IMG_TIME, 0.75);
+        dw.set_parameter(IMG_SPEED, 0.0);
+        dw.set_parameter(IMG_MIX, 1.0);
+        dw.set_parameter(IMG_ENABLE, value);
+        assert_eq!(play(&mut dw, 60, 1.0, 4096), vec![expected; 4096]);
+    }
+}
+
+#[test]
+fn img_freeze_keeps_stereo_sounding_past_the_dry_end_and_releases_on_note_off() {
+    let tone = sine(375.0, 48_000, 0.25);
+    let data = Arc::new(SampleData {
+        sample_rate: 48_000,
+        left: tone.left.clone(),
+        right: Some(tone.left.iter().map(|v| -0.3 * v).collect()),
+        ..SampleData::default()
+    });
+    let mut dw = img_sampler(data);
+    dw.set_parameter(IMG_TIME, 0.25);
+    dw.set_parameter(IMG_SPEED, 0.0);
+    dw.set_parameter(IMG_MIX, 1.0);
+    dw.set_parameter(2, 0.0);
+    dw.note_on(60, 1.0, 0.5);
+    let (left, right) = render(&mut dw, 48_000);
+    assert!(left[40_000..].iter().any(|x| x.abs() > 0.5));
+    for (&l, &r) in left.iter().zip(&right) {
+        assert!((r + 0.3 * l).abs() < 1e-6);
+    }
+    dw.note_off(60);
+    let tail = render(&mut dw, 512).0;
+    assert!(tail[64..].iter().all(|&x| x == 0.0));
+}
+
+#[test]
+fn img_endpoints_loops_and_reverse_remain_finite_under_polyphony() {
+    let data = sine(375.0, 48_000, 0.1);
+    for reverse in [false, true] {
+        for time in [0.0, 1.0] {
+            for speed in [0.0, 1.0] {
+                for scale in [0.0, 1.0] {
+                    let mut dw = sampler(vec![zone(
+                        data.clone(),
+                        Zone {
+                            root: 60,
+                            loop_mode: 2,
+                            loop_start: 500,
+                            loop_end: 4000,
+                            ..Zone::default()
+                        },
+                    )]);
+                    dw.set_parameter(IMG_ENABLE, 1.0);
+                    for (index, value) in [
+                        (8, f32::from(u8::from(reverse))),
+                        (IMG_TIME, time),
+                        (IMG_SPEED, speed),
+                        (IMG_SCALE, scale),
+                        (IMG_MIX, 1.0),
+                    ] {
+                        dw.set_parameter(index, value);
+                    }
+                    for key in [0, 48, 60, 72, 127] {
+                        dw.note_on(key, 1.0, 0.5);
+                    }
+                    let (left, right) = render(&mut dw, 8192);
+                    assert!(left.iter().chain(&right).all(|x| x.is_finite()));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn img_coarse_speed_multiplies_fine_speed_without_changing_the_note_pitch() {
+    let data = sine(375.0, 48_000, 1.0);
+    let mut dw = img_sampler(data);
+    dw.set_parameter(IMG_MIX, 1.0);
+    dw.set_parameter(IMG_COARSE, 0.625); // 2x coarse
+    dw.set_parameter(IMG_SPEED, 0.5); // 1x fine
+    let out = play(&mut dw, 60, 1.0, 60_000);
+    close(pitch(&out[4096..20_000]), 375.0, 0.004);
+    let end = out.iter().rposition(|v| v.abs() > 0.01).unwrap();
+    assert!((24_000..26_048).contains(&end), "coarse end {end}");
+}
+
+#[test]
+fn img_finite_extreme_controls_are_bounded_like_normalized_endpoints() {
+    let data = sine(750.0, 48_000, 0.5);
+    for param in IMG_TIME..PARAMS {
+        for (raw, normalized) in [(f32::MIN, 0.0), (f32::MAX, 1.0)] {
+            let output = |value| {
+                let mut dw = img_sampler(data.clone());
+                dw.set_parameter(IMG_MIX, 1.0);
+                dw.set_parameter(param, value);
+                play(&mut dw, 60, 1.0, 8192)
+            };
+            let actual = output(raw);
+            assert!(
+                actual.iter().all(|v| v.is_finite() && v.abs() <= 32.0),
+                "unbounded control {param}: {raw}"
+            );
+            assert_eq!(
+                actual,
+                output(normalized),
+                "control {param} did not clamp {raw}"
+            );
+        }
+    }
+}
+
+#[test]
+fn img_gain_mix_changes_spectral_balance_and_never_crossfades_back_to_dry_pcm() {
+    let data = sample(
+        48_000,
+        (0..48_000)
+            .map(|i| {
+                let t = i as f64 / f64::from(RATE);
+                (0.7 * (std::f64::consts::TAU * 937.5 * t).sin()
+                    + 0.07 * (std::f64::consts::TAU * 1875.0 * t).sin()) as f32
+            })
+            .collect(),
+    );
+    let make = |mix| {
+        let mut dw = img_sampler(data.clone());
+        dw.set_parameter(IMG_SHORT_LOOP, 1.0);
+        dw.set_parameter(IMG_SPEED, 0.0);
+        dw.set_parameter(IMG_MIX, mix);
+        play(&mut dw, 60, 1.0, 16_000)
+    };
+    let equalized = make(0.0);
+    let source_envelope = make(1.0);
+    let mut dry = img_sampler(data.clone());
+    dry.set_parameter(IMG_ENABLE, 0.0);
+    let original = play(&mut dry, 60, 1.0, 16_000);
+    assert!(
+        equalized
+            .iter()
+            .chain(&source_envelope)
+            .all(|x| x.is_finite())
+    );
+    assert_ne!(
+        equalized, source_envelope,
+        "Mix reshapes partial amplitudes"
+    );
+    assert_ne!(equalized, original, "IMG output remains resynthesized");
+}
+
+#[test]
+fn img_time_and_speed_select_different_spectral_regions() {
+    let data = sample(
+        48_000,
+        (0..96_000)
+            .map(|i| {
+                let local = if i < 48_000 { i } else { i - 48_000 };
+                let hz = if i < 48_000 { 1000.0 } else { 2000.0 };
+                (std::f64::consts::TAU * hz * local as f64 / f64::from(RATE)).sin() as f32
+            })
+            .collect(),
+    );
+    let render_at = |time, speed| {
+        let mut dw = img_sampler(data.clone());
+        dw.set_parameter(IMG_TIME, time);
+        dw.set_parameter(IMG_SPEED, speed);
+        dw.set_parameter(IMG_LOOP, 1.0 / 3.0); // One shot
+        play(&mut dw, 60, 1.0, 20_000)
+    };
+    let first = render_at(0.0, 0.0);
+    let selected = render_at(0.75, 0.0);
+    let slow = render_at(0.0, 0.25);
+    let fast = render_at(0.0, 1.0);
+    let first_hz = pitch(&first[2000..18_000]);
+    let selected_hz = pitch(&selected[2000..18_000]);
+    let slow_hz = pitch(&slow[14_000..20_000]);
+    let fast_hz = pitch(&fast[14_000..20_000]);
+    assert!(
+        selected_hz > first_hz * 1.7,
+        "Time: {first_hz} → {selected_hz}"
+    );
+    assert!(fast_hz > slow_hz * 1.7, "Speed scan: {slow_hz} → {fast_hz}");
+}
+
+#[test]
+fn img_note_pitch_stays_independent_of_source_speed() {
+    let data = sine(1000.0, 48_000, 1.0);
+    let render_at = |key, speed| {
+        let mut dw = img_sampler(data.clone());
+        dw.set_parameter(IMG_SHORT_LOOP, 1.0);
+        dw.set_parameter(IMG_SPEED, speed);
+        play(&mut dw, key, 1.0, 16_000)
+    };
+    let base = pitch(&render_at(60, 0.0)[4096..]);
+    let octave = pitch(&render_at(72, 0.0)[4096..]);
+    let moving = pitch(&render_at(60, 0.5)[4096..]);
+    assert!(
+        (1.8..2.2).contains(&(octave / base)),
+        "note ratio {octave}/{base}"
+    );
+    assert!(
+        (0.95..1.05).contains(&(moving / base)),
+        "Speed changed pitch {moving}/{base}"
+    );
+}
+
+#[test]
+fn img_can_freeze_past_the_dw_end_then_switch_off_cleanly() {
+    let mut dw = img_sampler(dc(0.5, 4096));
+    dw.set_parameter(IMG_SPEED, 0.0);
+    dw.set_parameter(IMG_MIX, 1.0);
+    let frozen = play(&mut dw, 60, 1.0, 8192);
+    assert!(frozen[2048..].iter().any(|x| x.abs() > 0.1));
+    dw.set_parameter(IMG_ENABLE, 0.0);
+    assert!(render(&mut dw, 512).0.iter().all(|x| *x == 0.0));
+}
+
+#[test]
+fn img_loop_modes_keep_one_shots_and_repeated_regions_bounded() {
+    let data = ramp(8192);
+    for (mode, stays_active) in [(1.0 / 3.0, false), (2.0 / 3.0, true), (1.0, true)] {
+        let mut dw = sampler(vec![zone(
+            data.clone(),
+            Zone {
+                root: 60,
+                loop_mode: 2,
+                loop_start: 0,
+                loop_end: 4096,
+                ..Zone::default()
+            },
+        )]);
+        dw.set_parameter(IMG_ENABLE, 1.0);
+        dw.set_parameter(IMG_LOOP, mode);
+        let output = play(&mut dw, 60, 1.0, 12_000);
+        assert!(output.iter().all(|x| x.is_finite()));
+        let tail_has_sound = output[10_000..].iter().any(|x| x.abs() > 0.01);
+        assert_eq!(tail_has_sound, stays_active, "loop mode {mode}");
+    }
+}
+
+#[test]
+fn img_formant_sharp_and_frequency_controls_remain_finite_and_effective() {
+    let data = sine(6000.0, 48_000, 0.5);
+    let render_at = |sharp, form, form_mix, mode| {
+        let mut dw = img_sampler(data.clone());
+        for (index, value) in [
+            (IMG_SHORT_LOOP, 1.0),
+            (IMG_SHARP, sharp),
+            (IMG_FORM, form),
+            (IMG_FORM_MIX, form_mix),
+            (IMG_FREQ_MODE, mode),
+        ] {
+            dw.set_parameter(index, value);
+        }
+        play(&mut dw, 60, 1.0, 8192)
+    };
+    let neutral = render_at(0.5, 0.5, 0.0, 1.0 / 3.0);
+    let coloured = render_at(1.0, 1.0, 1.0, 2.0 / 3.0);
+    assert!(neutral.iter().chain(&coloured).all(|x| x.is_finite()));
+    assert_ne!(neutral, coloured);
 }

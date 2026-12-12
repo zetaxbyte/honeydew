@@ -218,7 +218,56 @@ const DW_SAMPLER: &[P] = &[
         trunc_index::<3>,
     ), // 32
     P::cont("LFO Attack", 0.0, Display::CustomCx(dw_lfo_attack)), // 33
+    // Honeydew's sample-linked IMG controls are appended so existing projects keep every original index.
+    P::cont("IMG Time", 0.0, PERCENT_TIGHT), // 34
+    P::cont(
+        "IMG Speed",
+        0.5,
+        Display::Custom(|v| Fmt::new(2, "x").apply(f64::from(dw_sampler::img_speed(v)))),
+    ), // 35
+    P::cont(
+        "IMG Freq Scale",
+        0.5,
+        Display::Custom(|v| Fmt::new(2, "x").apply(f64::from(2.0 * v.clamp(0.0, 1.0)))),
+    ), // 36; frequency-plane deviation strength, 0..2 with neutral centre at 1
+    P::cont("IMG Gain Mix", 1.0, PERCENT_TIGHT), // 37; zero equalizes active frequencies
+    P::cont("IMG Smooth", 0.0, PERCENT_TIGHT), // 38
+    P::cont(
+        "IMG Coarse Speed",
+        0.5,
+        Display::Custom(|v| Fmt::new(2, "x").apply(f64::from(dw_sampler::img_coarse(v)))),
+    ), // 39
+    P::menu(
+        "IMG Looping",
+        0.0,
+        &["Sample", "One shot", "Loop", "Ping pong"],
+    ), // 40
+    P::cont("IMG Sharp", 0.5, ENV_AMOUNT),   // 41
+    P::menu("IMG Level Curve", 0.5, IMG_CURVES), // 42
+    P::cont(
+        "IMG Gain Scale",
+        0.5,
+        Display::Custom(|v| Fmt::new(2, "x").apply(f64::from(dw_sampler::img_scale(v)))),
+    ), // 43
+    P::menu("IMG Frequency Curve", 0.5, IMG_CURVES), // 44
+    P::menu(
+        "IMG Frequency Mode",
+        1.0 / 3.0,
+        &["Octave", "Hz", "Wide Hz", "Unison"],
+    ), // 45
+    P::cont(
+        "IMG Form Shift",
+        0.5,
+        Display::Custom(|v| {
+            Fmt::new(2, "x").apply(f64::from((4.0 * (v.clamp(0.0, 1.0) - 0.5)).exp2()))
+        }),
+    ), // 46; neutral at centre, 1/4..4x
+    P::cont("IMG Form Mix", 0.0, PERCENT_TIGHT), // 47
+    P::toggle("IMG Enable", 1.0),            // 48; new DW Samplers start with IMG processing enabled
+    P::toggle("IMG Short Loop", 0.0),        // 49; source region held by every piano-roll note
 ];
+
+const IMG_CURVES: &[&str] = &["Block", "Cap", "Bell", "Linear", "Cubic", "Rise", "Fall"];
 
 /// LFO Attack, sample-rate dependent: x < 0.001 → c = 1, else c = 0.0002/(500·(0.95x+0.05)⁴) per sample;
 /// t = 1/(c·Fs) s. t < 1 s → trunc(1000t) " ms", else two decimals + " s". Fs = 0 → "inf s". In f32; c is the

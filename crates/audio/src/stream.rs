@@ -755,6 +755,44 @@ struct Ring {
     filled: AtomicU64,
     /// [`RING_FRAMES`] frames, left and right, as `f32` bits: path index `p` at `p % RING_FRAMES`.
     data: Box<[AtomicU32]>,
+    /// One independently requested loop-seam frame. It survives the grain's segment restarts, including when
+    /// the loop is wider than the ring and its start cannot remain on the current segment.
+    loop_frame: LoopFrame,
+}
+
+struct LoopFrame {
+    /// Uses Segment's sample/frame/epoch packing, with reverse always false. The audio thread owns requests.
+    request: AtomicU64,
+    /// The worker publishes data before this exact request word. A previous request's bytes are never returned.
+    filled: AtomicU64,
+    data: [AtomicU32; 2],
+}
+
+impl LoopFrame {
+    fn new() -> Self {
+        Self {
+            request: AtomicU64::new(
+                Segment {
+                    epoch: 0,
+                    sample: IDLE,
+                    reverse: false,
+                    origin: 0,
+                }
+                .word(),
+            ),
+            filled: AtomicU64::new(u64::MAX),
+            data: std::array::from_fn(|_| AtomicU32::new(0)),
+        }
+    }
+
+    fn frame(&self, request: u64) -> Option<(f32, f32)> {
+        (self.filled.load(Ordering::Acquire) == request).then(|| {
+            (
+                f32::from_bits(self.data[0].load(Ordering::Relaxed)),
+                f32::from_bits(self.data[1].load(Ordering::Relaxed)),
+            )
+        })
+    }
 }
 
 impl Ring {
@@ -772,6 +810,7 @@ impl Ring {
             need: AtomicU64::new(0),
             filled: AtomicU64::new(0),
             data: (0..2 * RING_FRAMES).map(|_| AtomicU32::new(0)).collect(),
+            loop_frame: LoopFrame::new(),
         }
     }
 }
@@ -782,6 +821,8 @@ struct Filler {
     epoch: Option<u64>,
     end: u64,
     cursor: Option<(u64, Option<Cursor>)>,
+    /// The one-frame seam reader never seeks the grain's sequential decoder away from its transport.
+    loop_cursor: Option<(u64, Option<Cursor>)>,
     left: Vec<f32>,
     right: Vec<f32>,
 }
@@ -838,6 +879,19 @@ impl Rings {
             .flatten();
         let epoch = (old.epoch + 1) & 0xFFFF;
         let Some(streamed) = streamed else {
+            let old_request = Segment::of(ring.loop_frame.request.load(Ordering::Relaxed));
+            if old_request.sample != IDLE {
+                ring.loop_frame.request.store(
+                    Segment {
+                        epoch: (old_request.epoch + 1) & 0xFFFF,
+                        sample: IDLE,
+                        reverse: false,
+                        origin: 0,
+                    }
+                    .word(),
+                    Ordering::Release,
+                );
+            }
             if old.sample != IDLE {
                 let idle = Segment {
                     epoch,
@@ -888,6 +942,65 @@ impl Rings {
         }
     }
 
+    /// Whether `frame` is still on voice `voice`'s current retained segment, including the part its streamer has
+    /// not filled yet. A granular reader can reuse that segment for an overlapping read rather than restart it.
+    /// Reads atomics only; this does not fill the ring or promise that a live read is ready.
+    pub fn retains(&self, voice: usize, frame: usize) -> bool {
+        let Some(ring) = self.rings.get(voice) else {
+            return false;
+        };
+        let seg = Segment::of(ring.seg.load(Ordering::Relaxed));
+        let (epoch, need) = unpack(ring.need.load(Ordering::Relaxed));
+        seg.sample != IDLE
+            && seg.epoch == epoch
+            && seg.path(frame).is_some_and(|path| {
+                path >= need
+                    && path < need.saturating_add(RING_FRAMES as u64)
+                    && path
+                        < seg.len(
+                            self.sample(seg.sample)
+                                .map_or(0, |sample| sample.source.frames),
+                        )
+            })
+    }
+
+    /// Request one loop-seam frame independently of voice `voice`'s moving ring segment. Call ahead of the seam
+    /// to prime it, then reuse it for interpolation across a loop wider than the ring. A changed live request
+    /// returns `None` until the streamer publishes that exact sample/frame; audio-thread calls never block or
+    /// allocate. Heads return immediately, and an offline render fills a missing frame on demand.
+    pub fn loop_frame(&self, voice: usize, sample: usize, frame: usize) -> Option<(f32, f32)> {
+        let cache = &self.rings.get(voice)?.loop_frame;
+        let streamed = self.sample(sample as u64)?;
+        if let Some(value) = streamed.ram(frame) {
+            return Some(value);
+        }
+        if frame >= streamed.source.frames {
+            return Some((0.0, 0.0));
+        }
+        let old = Segment::of(cache.request.load(Ordering::Relaxed));
+        let request = if old.sample == sample as u64 && old.origin == frame {
+            old.word()
+        } else {
+            let request = Segment {
+                epoch: (old.epoch + 1) & 0xFFFF,
+                sample: sample as u64,
+                reverse: false,
+                origin: frame,
+            }
+            .word();
+            cache.request.store(request, Ordering::Release);
+            request
+        };
+        if let Some(value) = cache.frame(request) {
+            return Some(value);
+        }
+        if !self.live.load(Ordering::Relaxed) {
+            let mut fillers = self.fillers.lock().unwrap_or_else(PoisonError::into_inner);
+            self.fill_loop_frame(voice, &mut fillers[voice]);
+        }
+        cache.frame(request)
+    }
+
     /// Frame `f` of voice `voice`'s sample: from its heads or its ring; silence past the end. `None` when the ring does not
     /// hold it yet (an underrun). Audio thread: rings a streamer fills are only read; others are filled here first.
     pub fn frame(&self, voice: usize, f: usize) -> Option<(f32, f32)> {
@@ -912,11 +1025,15 @@ impl Rings {
             if self.live.load(Ordering::Relaxed) || path < need {
                 return None;
             }
-            // An offline render: fill this ring now, from a frame before this one (an interpolation's other frame).
-            ring.need.store(
-                pack(seg.epoch, path.saturating_sub(1).max(need)),
-                Ordering::Release,
-            );
+            // Fill an offline render without dropping the reader's retained window. A granular loop may need
+            // several chunks while still retaining its start. Only a leap beyond the ring's capacity moves the
+            // lower bound, keeping one preceding frame for interpolation at the new location.
+            if path >= need + RING_FRAMES as u64 {
+                ring.need.store(
+                    pack(seg.epoch, path.saturating_sub(1).max(need)),
+                    Ordering::Release,
+                );
+            }
             let mut fillers = self.fillers.lock().unwrap_or_else(PoisonError::into_inner);
             if !self.fill_one(voice, &mut fillers[voice]) {
                 let (epoch, end) = unpack(ring.filled.load(Ordering::Acquire));
@@ -948,9 +1065,45 @@ impl Rings {
         let mut fillers = self.fillers.lock().unwrap_or_else(PoisonError::into_inner);
         let mut more = false;
         for (voice, filler) in fillers.iter_mut().enumerate() {
+            more |= self.fill_loop_frame(voice, filler);
             more |= self.fill_one(voice, filler);
         }
         more
+    }
+
+    fn fill_loop_frame(&self, voice: usize, filler: &mut Filler) -> bool {
+        let cache = &self.rings[voice].loop_frame;
+        let request = cache.request.load(Ordering::Acquire);
+        let selected = Segment::of(request);
+        let Some(streamed) = self.sample(selected.sample) else {
+            filler.loop_cursor = None;
+            return false;
+        };
+        if cache.filled.load(Ordering::Relaxed) == request {
+            return false;
+        }
+        if filler
+            .loop_cursor
+            .as_ref()
+            .is_none_or(|(sample, _)| *sample != selected.sample)
+        {
+            filler.loop_cursor = Some((selected.sample, Cursor::open(&streamed.source)));
+        }
+        let (mut left, mut right) = ([0.0], [0.0]);
+        if let Some(cursor) = filler
+            .loop_cursor
+            .as_mut()
+            .and_then(|(_, cursor)| cursor.as_mut())
+        {
+            cursor.read(&streamed.source, selected.origin, &mut left, &mut right);
+        }
+        // An intervening seek may have superseded this read; retain no stale bytes as the new request's result.
+        if cache.request.load(Ordering::Acquire) == request {
+            cache.data[0].store(left[0].to_bits(), Ordering::Relaxed);
+            cache.data[1].store(right[0].to_bits(), Ordering::Relaxed);
+            cache.filled.store(request, Ordering::Release);
+        }
+        true
     }
 
     /// Fills voice `voice`'s ring a chunk on; false when it wants no more now.
@@ -1067,5 +1220,127 @@ fn run(hub: Weak<Hub>) {
         let pause = if rings.is_empty() { 20 } else { 2 };
         drop(rings);
         std::thread::sleep(Duration::from_millis(pause));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn offline_granular_reads_retain_a_full_ring_and_a_far_leaps_interpolation_neighbour() {
+        let path =
+            std::env::temp_dir().join(format!("honeydew-retained-ring-{}.wav", std::process::id()));
+        let wave: Vec<f32> = (0..4 * RING_FRAMES)
+            .map(|i| (i % 1024) as f32 / 1024.0)
+            .collect();
+        std::fs::write(
+            &path,
+            crate::wav_writer::float32_wav(48_000, &[wave.clone()]),
+        )
+        .unwrap();
+        let source = Source::open(&path).unwrap();
+        let streamed = Arc::new(Streamed::new(source, &[]).unwrap());
+        let rings = Rings::new(vec![Some(streamed)]).unwrap();
+        for reverse in [false, true] {
+            let origin = if reverse { wave.len() - 1 } else { 0 };
+            let at = |p| if reverse { origin - p } else { origin + p };
+            let expect = |p| {
+                let index = at(p);
+                assert_eq!(rings.frame(0, index), Some((wave[index], wave[index])));
+            };
+            rings.start(0, 0, origin, reverse);
+            for p in [0, CHUNK + 12, RING_FRAMES - 1, 0] {
+                expect(p);
+                assert!(rings.retains(0, origin), "reverse {reverse}, path {p}");
+            }
+
+            // A far seek drops the old window but keeps its interpolation neighbour, including when another
+            // read fills the last frame of this new window.
+            let leap = 2 * RING_FRAMES + 19;
+            expect(leap);
+            assert!(!rings.retains(0, origin));
+            assert!(rings.retains(0, at(leap - 1)));
+            expect(leap - 1);
+            expect(leap + RING_FRAMES - 2);
+            expect(leap - 1);
+        }
+        drop(rings);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_loop_frame_cache_tracks_exact_requests_independently_of_ring_segments() {
+        let wave: Vec<f32> = (0..4 * RING_FRAMES)
+            .map(|i| i as f32 / (4 * RING_FRAMES) as f32)
+            .collect();
+        let mut paths = Vec::new();
+        let samples = [1.0, -1.0]
+            .into_iter()
+            .enumerate()
+            .map(|(index, gain)| {
+                let path = std::env::temp_dir().join(format!(
+                    "honeydew-loop-frame-cache-{}-{index}.wav",
+                    std::process::id()
+                ));
+                let values: Vec<f32> = wave.iter().map(|&value| value * gain).collect();
+                std::fs::write(&path, crate::wav_writer::float32_wav(48_000, &[values])).unwrap();
+                let streamed = Streamed::new(Source::open(&path).unwrap(), &[0]).unwrap();
+                paths.push(path);
+                Some(Arc::new(streamed))
+            })
+            .collect();
+        let rings = Rings::new(samples).unwrap();
+        // A manually pumped live ring makes pending requests deterministic. The audio-side request must leave
+        // decoder work to fill(), and never return the previous frame or another sample's cached value.
+        rings.live.store(true, Ordering::Relaxed);
+        let first = 2 * RING_FRAMES + 13;
+        assert_eq!(rings.loop_frame(0, 0, first), None);
+        assert!(rings.fillers.lock().unwrap()[0].loop_cursor.is_none());
+        rings.fill();
+        assert_eq!(
+            rings.loop_frame(0, 0, first),
+            Some((wave[first], wave[first]))
+        );
+        rings.start(0, 0, first + 1000, true);
+        assert_eq!(
+            rings.loop_frame(0, 0, first),
+            Some((wave[first], wave[first]))
+        );
+
+        let second = first + 7;
+        assert_eq!(rings.loop_frame(0, 0, second), None);
+        rings.fill();
+        assert_eq!(
+            rings.loop_frame(0, 0, second),
+            Some((wave[second], wave[second]))
+        );
+        assert_eq!(rings.loop_frame(0, 1, second), None);
+        rings.fill();
+        assert_eq!(
+            rings.loop_frame(0, 1, second),
+            Some((-wave[second], -wave[second]))
+        );
+        // A cached sample head remains immediately available, including with a different request pending.
+        assert_eq!(rings.loop_frame(0, 0, 12), Some((wave[12], wave[12])));
+        assert_eq!(rings.loop_frame(STREAM_VOICES, 0, first), None);
+        assert_eq!(rings.loop_frame(0, 2, first), None);
+
+        rings.stop(0);
+        rings.fill();
+        assert!(rings.fillers.lock().unwrap()[0].loop_cursor.is_none());
+        assert_eq!(
+            rings.loop_frame(0, 1, second),
+            None,
+            "stop invalidates the old request"
+        );
+        // Offline requests fill on demand, including far beyond the moving ring's retained segment.
+        rings.live.store(false, Ordering::Relaxed);
+        let far = 3 * RING_FRAMES + 15;
+        assert_eq!(rings.loop_frame(0, 0, far), Some((wave[far], wave[far])));
+        drop(rings);
+        for path in paths {
+            std::fs::remove_file(path).unwrap();
+        }
     }
 }

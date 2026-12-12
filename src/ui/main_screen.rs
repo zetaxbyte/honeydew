@@ -5734,8 +5734,10 @@ mod tests {
                         song.file.playlist_view = [5.0, 2.0, 1.0 / 80.0, 1.0 / 80.0];
                         let end = song_end_beats(&song);
                         let ctx = egui::Context::default();
-                        let mut screen = MainScreen::default();
-                        screen.column = if expanded { (1.0, 1.0) } else { (0.0, 0.0) };
+                        let mut screen = MainScreen {
+                            column: if expanded { (1.0, 1.0) } else { (0.0, 0.0) },
+                            ..Default::default()
+                        };
                         let mut time = 0.0;
                         let mut selected = 1;
                         frame(

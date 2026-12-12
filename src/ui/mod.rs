@@ -38,7 +38,7 @@ pub mod automation;
 pub mod ctrl_menu;
 pub mod keyboard_settings;
 #[cfg(test)]
-mod offscreen;
+pub(crate) mod offscreen;
 pub mod tempo;
 pub mod transport_extras;
 // The keyboard-area sample row.

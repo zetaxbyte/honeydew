@@ -147,7 +147,7 @@ pub fn ui_height(type_id: u16) -> Option<f32> {
     Some(match type_id {
         // Instruments.
         0 => 8.5,
-        1 => 7.5,
+        1 => 13.0,
         2 => 9.5,
         19 => 7.0,
         23 => 9.0,

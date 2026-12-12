@@ -94,6 +94,9 @@ fn dw_sampler(
     }
     let sampler = DwSampler::new(sample_rate, zones, cstm.midi);
     stream(sampler.rings(), samples);
+    for rings in sampler.img_rings() {
+        stream(Some(rings), samples);
+    }
     sampler
 }
 

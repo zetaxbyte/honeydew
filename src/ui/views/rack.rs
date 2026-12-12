@@ -3,14 +3,16 @@
 //! layer, below the Modules browser's `Order::Middle` backdrop.
 
 use eframe::egui::{self, UiBuilder};
+use honeydew_audio::device::AudioCommand;
 
 use super::{AppCtx, Nav, Overlay};
 use crate::audio_engine::slicer::write_auto_clip;
+use crate::audio_link::AudioLink;
 use crate::flm::chunk::ContentPath;
 use crate::flm::sf2d::Sf2d;
 use crate::panels::inst::soundfont_player;
 use crate::sf2::{Preset, Sf2Error};
-use crate::song::ModuleInstance;
+use crate::song::{ModuleInstance, Song};
 use crate::ui::ctrl_menu::Touch;
 use crate::ui::rack::{Held, RackPanel, create_send, modulation_names, send_targets, slide};
 
@@ -45,6 +47,8 @@ pub struct State {
     /// Issue #98: a card's ◀ or ▶, as (channel id, instance id, −1 or 1), for the overlays to load next frame
     /// ([`super::preset_picker::step_preset`]).
     pub(crate) step: Option<(i32, i32, i32)>,
+    /// The temporary spectrum audition (channel id, module id, MIDI pitch, source position).
+    img_audition: Option<(i32, i32, u8, f32)>,
 }
 
 impl State {
@@ -117,6 +121,69 @@ impl State {
     ) {
         self.panel.inputs = Some((devices, current));
     }
+
+    /// Keep the held spectrum loop sounding, and stop it as soon as the gesture or rack ends.
+    fn sync_img_audition(
+        &mut self,
+        audio: &mut AudioLink,
+        song: &Song,
+        target: Option<(i32, i32, u8, f32)>,
+    ) {
+        let key = |state: Option<(i32, i32, u8, f32)>| {
+            state.map(|(channel, module, pitch, _)| (channel, module, pitch))
+        };
+        let send = |audio: &mut AudioLink, channel_id, module_id, setting, value| {
+            if let Some(channel) = song.channels.iter().position(|c| c.id == channel_id) {
+                audio.send(AudioCommand::SetSetting {
+                    channel,
+                    instance_id: module_id,
+                    key: setting,
+                    value,
+                });
+            }
+        };
+        if key(self.img_audition) != key(target) {
+            if let Some((channel, module, _, _)) = self.img_audition.take() {
+                send(
+                    audio,
+                    channel,
+                    module,
+                    honeydew_audio::dw_sampler::IMG_AUDITION,
+                    0.0,
+                );
+            }
+            if let Some((channel, module, pitch, time)) = target {
+                send(
+                    audio,
+                    channel,
+                    module,
+                    honeydew_audio::dw_sampler::IMG_AUDITION_TIME,
+                    time,
+                );
+                send(
+                    audio,
+                    channel,
+                    module,
+                    honeydew_audio::dw_sampler::IMG_AUDITION,
+                    f32::from(pitch) + 1.0,
+                );
+                self.img_audition = Some((channel, module, pitch, time));
+            }
+        } else if let (Some((channel, module, pitch, previous)), Some((_, _, _, time))) =
+            (self.img_audition, target)
+        {
+            if time != previous {
+                send(
+                    audio,
+                    channel,
+                    module,
+                    honeydew_audio::dw_sampler::IMG_AUDITION_TIME,
+                    time,
+                );
+                self.img_audition = Some((channel, module, pitch, time));
+            }
+        }
+    }
 }
 
 // The input row's imports, kept next to its code.
@@ -153,11 +220,13 @@ pub fn show(
     channel: usize,
     clipboard: &mut Vec<ModuleInstance>,
     held: Option<(usize, u32)>,
+    piano_roll_key: u8,
 ) -> Option<Nav> {
     state.panel.targets = send_targets(app.song, channel);
     (state.panel.recent, state.panel.modulations) =
         (state.recent, modulation_names(app.song, channel));
     let Some(ch) = app.song.channels.get_mut(channel) else {
+        state.sync_img_audition(app.audio, app.song, None);
         return Some(Nav::Close);
     };
     state.last = Some(channel);
@@ -199,10 +268,25 @@ pub fn show(
     }
     for module in &ch.rack.modules {
         crate::panels::post_loop(ui.ctx(), module, &app.audio.samples);
+        crate::panels::inst::dw_sampler::post_image(&ui, module, &app.audio.samples);
     }
     let rate = app.audio.sample_rate().map_or(0.0, |r| r as f32);
     crate::panels::set_text_env(ui.ctx(), app.song.tempo_bpm, rate);
     let actions = state.panel.show(&mut ui, &app.cx, rect, channel, ch);
+    let audition = if ui.is_enabled() && !app.covered && !actions.close {
+        ch.rack.modules.iter().find_map(|module| {
+            (module.type_id == 1)
+                .then(|| {
+                    crate::panels::inst::dw_sampler::held_time(&ui, module)
+                        .map(|time| (ch.id, module.instance_id, piano_roll_key, time))
+                })
+                .flatten()
+        })
+    } else {
+        None
+    };
+    let channel_id = ch.id;
+    state.sync_img_audition(app.audio, app.song, audition);
     state.touch = actions.touch.map(|t| (channel, t)).or(state.touch);
     state.ask_delete = actions
         .ask_delete
@@ -219,7 +303,6 @@ pub fn show(
             skipped: 0,
         });
     }
-    let channel_id = ch.id;
     if let Some((id, by)) = actions.step_preset {
         state.step = Some((channel_id, id, by));
     }
@@ -232,6 +315,20 @@ pub fn show(
             module.init_follows(change.index);
         }
         app.audio.send(change.command());
+        if change.index == honeydew_audio::dw_sampler::IMG_TIME as i32
+            && app.song.channels[channel]
+                .rack
+                .get(change.instance_id)
+                .is_some_and(|module| module.type_id == 1)
+        {
+            // A direct edit of IMG Time becomes the next Short Loop anchor and is restored with other live UI state.
+            app.audio.send(AudioCommand::SetSetting {
+                channel,
+                instance_id: change.instance_id,
+                key: honeydew_audio::dw_sampler::IMG_AUDITION_TIME,
+                value: change.value,
+            });
+        }
     }
     for change in actions.ccs {
         app.audio.send(change.command());
@@ -334,5 +431,5 @@ pub fn show_closing(
     ui.disable();
     // Without the disabled look.
     ui.set_opacity(opacity);
-    show(state, &mut ui, app, channel, clipboard, None);
+    show(state, &mut ui, app, channel, clipboard, None, 60);
 }

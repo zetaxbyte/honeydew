@@ -19,7 +19,7 @@ const OVERVIEW: [(u16, &str, &str, usize, &[&str]); 8] = [
         1,
         "DW Sampler",
         "DW Sampler",
-        34,
+        50,
         &["SAMPLE", "FILTER", "FLT ENV", "FRQ ENV", "LFO"],
     ),
     (
@@ -237,9 +237,9 @@ fn rows_names_defaults_and_kinds() {
             ),
         }
     }
-    // Every instrument param but the SoundFont Player's has a row.
+    // The original table excludes the SoundFont Player and Honeydew's sixteen appended DW IMG controls.
     let tabled: usize = OVERVIEW.iter().filter(|o| o.0 != 52).map(|o| o.3).sum();
-    assert_eq!(ROWS.len(), tabled);
+    assert_eq!(ROWS.len(), tabled - 16);
     for &(id, idx, want) in KIND_NOTES {
         let row = ROWS.iter().find(|r| (r.0, r.1) == (id, idx));
         let row = row.unwrap_or_else(|| panic!("kind note for a missing row {id}/{idx}"));
@@ -823,6 +823,59 @@ fn dw_sampler_lfo_attack_follows_the_sample_rate() {
         [at(0.0, 0.0), at(0.0, 1.0), text(1, 33, 0.5)],
         ["inf s", "inf s", "inf s"]
     );
+}
+
+#[test]
+fn dw_sampler_img_controls_start_enabled_and_show_their_spectral_ratios() {
+    let img = &spec(1).params[34..];
+    assert_eq!(
+        img.iter().map(|p| (p.name, p.default)).collect::<Vec<_>>(),
+        [
+            ("IMG Time", 0.0),
+            ("IMG Speed", 0.5),
+            ("IMG Freq Scale", 0.5),
+            ("IMG Gain Mix", 1.0),
+            ("IMG Smooth", 0.0),
+            ("IMG Coarse Speed", 0.5),
+            ("IMG Looping", 0.0),
+            ("IMG Sharp", 0.5),
+            ("IMG Level Curve", 0.5),
+            ("IMG Gain Scale", 0.5),
+            ("IMG Frequency Curve", 0.5),
+            ("IMG Frequency Mode", 1.0 / 3.0),
+            ("IMG Form Shift", 0.5),
+            ("IMG Form Mix", 0.0),
+            ("IMG Enable", 1.0),
+            ("IMG Short Loop", 0.0),
+        ]
+    );
+    for p in [34, 37, 47] {
+        assert_eq!(
+            [0.0, 0.5, 1.0].map(|v| text(1, p, v)),
+            ["0%", "50%", "100%"]
+        );
+    }
+    assert_eq!(
+        [0.0, 0.25, 0.5, 0.75, 1.0].map(|v| text(1, 35, v)),
+        ["0.00x", "0.25x", "1.00x", "2.25x", "4.00x"]
+    );
+    assert_eq!(
+        [0.0, 0.25, 0.5, 0.75, 1.0].map(|v| text(1, 36, v)),
+        ["0.00x", "0.50x", "1.00x", "1.50x", "2.00x"]
+    );
+    assert_eq!(
+        [0.0, 0.25, 0.5, 0.75, 1.0].map(|v| text(1, 43, v)),
+        ["0.25x", "0.50x", "1.00x", "2.00x", "4.00x"]
+    );
+    assert_eq!(
+        [0.0, 0.25, 0.5, 0.75, 1.0].map(|v| text(1, 46, v)),
+        ["0.25x", "0.50x", "1.00x", "2.00x", "4.00x"]
+    );
+    for p in img {
+        assert_eq!(p.automation_text(p.default), p.display_text(p.default));
+    }
+    assert_eq!(spec(1).params[48].kind, ParamKind::Toggle);
+    assert_eq!([0.0, 1.0].map(|v| text(1, 48, v)), ["Off", "On"]);
 }
 
 #[test]

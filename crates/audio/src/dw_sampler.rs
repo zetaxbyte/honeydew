@@ -1,7 +1,8 @@
 //! DW Sampler (ID 1): a key- and velocity-zoned sample player.
 //! [`VOICES`] voices, each with linear-interpolated playback, a linear amp envelope, a filter with its own envelope, a
 //! frequency envelope and an LFO. The zones and their decoded samples arrive at construction on the app thread;
-//! nothing here allocates after [`DwSampler::new`].
+//! nothing here allocates after [`DwSampler::new`]. IMG analyzes bounded sample windows into an additive oscillator
+//! bank: amplitude and frequency controls shape spectral partials independently of note pitch.
 
 use std::f32::consts::{PI, TAU};
 use std::ops::Range;
@@ -12,15 +13,66 @@ use crate::biquad::flush;
 use crate::dwp::{Midi, Zone};
 use crate::instrument::Instrument;
 use crate::sample::SampleData;
-use crate::stream::{Pcm, Rings, STREAM_VOICES};
+use crate::stream::{Pcm, RING_FRAMES, Rings, STREAM_VOICES};
 use crate::voice::{LFO_SYNC_BEATS, lfo_attack_increment, lfo_rate_hz};
 
+mod img_synth;
+use img_synth::{Analyzer, Controls as ImgControls, HOP as IMG_ANALYSIS_HOP, Synthesis};
+
 /// The param count.
-pub const PARAMS: usize = 34;
+pub const PARAMS: usize = 50;
 /// Param defaults in index order.
 const DEFAULTS: [f32; PARAMS] = [
-    1.0, 0.0, 0.1, 0.5, 0.5, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0,
-    1.0, 1.0, 0.5, 0.0, 1.0, 1.0, 1.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0,
+    1.0,
+    0.0,
+    0.1,
+    0.5,
+    0.5,
+    1.0,
+    1.0,
+    0.0,
+    0.0,
+    1.0,
+    0.0,
+    0.0,
+    1.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    1.0,
+    1.0,
+    1.0,
+    0.5,
+    0.0,
+    1.0,
+    1.0,
+    1.0,
+    0.5,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.5,
+    0.0,
+    0.0,
+    0.0,
+    0.5,
+    0.5,
+    1.0,
+    0.0,
+    0.5,
+    0.0,
+    0.5,
+    0.5,
+    0.5,
+    0.5,
+    1.0 / 3.0,
+    0.5,
+    0.0,
+    0.0,
+    0.0,
 ];
 const ENABLE: usize = 0;
 const ATTACK: usize = 1;
@@ -50,6 +102,48 @@ const LFO_SYNC: usize = 30;
 const LFO_AMOUNT: usize = 31;
 const LFO_DEST: usize = 32;
 const LFO_ATTACK: usize = 33;
+/// IMG's normalized starting position within the playing zone. A live edit seeks its source transport.
+pub const IMG_TIME: usize = 34;
+/// IMG's source speed: [`img_speed`], independent of the note pitch. Zero freezes the source.
+pub const IMG_SPEED: usize = 35;
+/// IMG's pitch multiplier: [`img_scale`], independent of its source speed.
+pub const IMG_SCALE: usize = 36;
+/// IMG spectral amplitude Mix: 0 equalizes active partials, 1 preserves the source's spectral envelope.
+pub const IMG_MIX: usize = 37;
+/// Live Time relocation smoothing; zero preserves the original immediate seek.
+pub const IMG_SMOOTH: usize = 38;
+/// Coarse source speed, 1/16×..16×, multiplied by the fine Speed control.
+pub const IMG_COARSE: usize = 39;
+/// Sample / One shot / Loop / Ping pong transport.
+pub const IMG_LOOP: usize = 40;
+/// Bipolar transient softening / sharpening, neutral at the centre.
+pub const IMG_SHARP: usize = 41;
+/// The interpolation curve between consecutive analyzed spectra.
+pub const IMG_LEVEL_CURVE: usize = 42;
+/// IMG spectral amplitude scale, 1/4×..4×.
+pub const IMG_LEVEL_SCALE: usize = 43;
+/// Pitch interpolation during live frequency edits.
+pub const IMG_FREQ_CURVE: usize = 44;
+/// Octave / Hz / Wide Hz / Unison frequency scaling.
+pub const IMG_FREQ_MODE: usize = 45;
+/// Formant filter centre, independent of note pitch.
+pub const IMG_FORM: usize = 46;
+/// Formant colour amount; zero bypasses the formant filter exactly.
+pub const IMG_FORM_MIX: usize = 47;
+/// IMG on/off. Off uses only the original DW player and retains all IMG settings. The app's new-module default is on.
+pub const IMG_ENABLE: usize = 48;
+/// Repeats a short region at Time for every played note, including piano-roll notes. It leaves Speed and Mix saved.
+pub const IMG_SHORT_LOOP: usize = 49;
+/// Screen-only isolated spectrum audition: MIDI key + 1 starts or retunes it, 0 releases it. Never store in a project.
+pub const IMG_AUDITION: u32 = u32::MAX - 2;
+/// Screen-only normalized Time for the audition and Short Loop anchor, independent of saved IMG Time.
+pub const IMG_AUDITION_TIME: u32 = u32::MAX - 3;
+/// Duration in source seconds; zones shorter than this keep their original length. A quarter-second window
+/// preserves a short phrase instead of the old 40 ms buzz; Speed stretches its transport independently of pitch.
+pub const IMG_SHORT_SECONDS: f64 = 0.25;
+/// The final streamed slot is reserved for the independent spectrum audition. Normal RAM polyphony stays 512.
+const AUDITION_RING: usize = STREAM_VOICES - 1;
+const AUDITION_VOICE: usize = VOICES;
 /// The channel param that carries Pitch Bend.
 const PITCH_BEND: usize = 4;
 /// The panel setting key of PB Range (SAMPLE `1.8`, `panels::cstm`): k/12 for k semitones, 1…12.
@@ -69,6 +163,39 @@ const KILL_SECONDS: f32 = 0.001;
 const MAX_CUTOFF: f32 = 0.49;
 /// A zone gain is linear and kept within 0..16, so a hostile file cannot blow up the mix.
 const MAX_ZONE_GAIN: f32 = 16.0;
+/// IMG Speed's normalized control: 4v², from frozen through 1× at the centre to 4×.
+pub fn img_speed(v: f32) -> f32 {
+    let v = if v.is_finite() {
+        v.clamp(0.0, 1.0)
+    } else {
+        0.5
+    };
+    4.0 * v * v
+}
+
+/// IMG gain Scale's brightness law: 2^(4v − 2), from ¼× through neutral at 1× to 4×.
+pub fn img_scale(v: f32) -> f32 {
+    let v = if v.is_finite() {
+        v.clamp(0.0, 1.0)
+    } else {
+        0.5
+    };
+    (4.0 * v - 2.0).exp2()
+}
+
+/// IMG Coarse Speed's normalized control, centred on 1×.
+pub fn img_coarse(v: f32) -> f32 {
+    let v = if v.is_finite() {
+        v.clamp(0.0, 1.0)
+    } else {
+        0.5
+    };
+    (8.0 * v - 4.0).exp2()
+}
+
+fn img_menu(v: f32, last: usize) -> usize {
+    (v.clamp(0.0, 1.0) * last as f32).round() as usize
+}
 
 /// A zone with its sample, decoded or streamed from disk ([`crate::stream`]), as the engine hands it over.
 #[derive(Clone, Debug)]
@@ -328,6 +455,9 @@ struct Voice {
     key: u8,
     zone: usize,
     pos: f64,
+    /// IMG may keep sounding after the original sample player's cursor reaches its end.
+    dry_done: bool,
+    img: ImgVoice,
     reverse: bool,
     velocity: f32,
     /// The note pan p, and the left and right gains of clamp(p + slide pan, 0, 1).
@@ -342,6 +472,397 @@ struct Voice {
     lfo: Lfo,
     tick: u32,
     filter: Filter,
+}
+
+/// A bounded analysis transport and the partial oscillators it drives. The PCM scan moves at IMG Speed; the
+/// oscillators move at note pitch. `reader_ranges` keep adjacent FFT windows in the streamed ring.
+#[derive(Clone, Copy, Default)]
+struct ImgVoice {
+    source: f64,
+    seek_remaining: f64,
+    time: f32,
+    initialized: bool,
+    short_loop: bool,
+    reverse: bool,
+    ping_pong: bool,
+    looped: Option<(f64, f64)>,
+    ended: bool,
+    analysis_wait: u16,
+    reader_ranges: [(usize, usize); 2],
+    reader_valid: [bool; 2],
+    synth: Synthesis,
+}
+
+impl ImgVoice {
+    fn finished(&self) -> bool {
+        self.initialized && self.ended && self.synth.finished()
+    }
+}
+
+/// A short source window anchored at Time, clamped inside the playable zone without changing its metadata.
+fn short_region(zone: &Playable, time: f32, reverse: bool) -> (f64, f64) {
+    let (start, end) = zone.span;
+    let width = (f64::from(zone.sample.sample_rate()) * IMG_SHORT_SECONDS)
+        .round()
+        .max(1.0)
+        .min(end - start);
+    let distance = (end - start - 1.0).max(0.0) * f64::from(time);
+    let anchor = if reverse {
+        end - 1.0 - distance
+    } else {
+        start + distance
+    };
+    let from = if reverse {
+        anchor + 1.0 - width
+    } else {
+        anchor
+    }
+    .clamp(start, end - width)
+    .floor()
+    .max(start);
+    (from, (from + width).min(end))
+}
+
+fn map_img_position(
+    pos: f64,
+    span: (f64, f64),
+    looped: Option<(f64, f64)>,
+    ping_pong: bool,
+) -> Option<f64> {
+    if let Some((start, end)) = looped {
+        let width = end - start;
+        if width <= 1.0 {
+            return Some(start);
+        }
+        if ping_pong {
+            let distance = width - 1.0;
+            let phase = (pos - start).rem_euclid(2.0 * distance);
+            return Some(
+                start
+                    + if phase <= distance {
+                        phase
+                    } else {
+                        2.0 * distance - phase
+                    },
+            );
+        }
+        return Some(start + (pos - start).rem_euclid(width));
+    }
+    (span.0..span.1).contains(&pos).then_some(pos)
+}
+
+fn img_time_position(
+    zone: &Playable,
+    time: f32,
+    reverse: bool,
+    short: bool,
+    looped: Option<(f64, f64)>,
+) -> f64 {
+    if short {
+        let (start, end) = looped.unwrap_or(zone.span);
+        return if reverse { end - 1.0 } else { start };
+    }
+    let (start, end) = zone.span;
+    let distance = (end - start - 1.0).max(0.0) * f64::from(time);
+    if reverse {
+        end - 1.0 - distance
+    } else {
+        start + distance
+    }
+}
+
+fn img_analysis_center(
+    source: f64,
+    span: (f64, f64),
+    reverse: bool,
+    looped: Option<(f64, f64)>,
+) -> f64 {
+    if looped.is_some() {
+        return source;
+    }
+    let half = (img_synth::WINDOW / 2) as f64;
+    let first = span.0 + half;
+    let last = (span.1 - 1.0 - half).max(first);
+    if span.1 - span.0 <= img_synth::WINDOW as f64 {
+        (span.0 + span.1 - 1.0) * 0.5
+    } else if reverse {
+        source.clamp(first, last).min(span.1 - 1.0 - half)
+    } else {
+        source.clamp(first, last).max(span.0 + half)
+    }
+}
+
+/// Builds the PCM window a spectral frame needs. Its source ranges are at most 1024 frames each; loop seams can use
+/// the two independent stream rings, even when the entire loop is larger than either ring.
+fn img_window(
+    zone: &Playable,
+    rings: [Option<&Rings>; 2],
+    voice: usize,
+    zone_index: usize,
+    center: f64,
+    reverse: bool,
+    looped: Option<(f64, f64)>,
+    ping_pong: bool,
+    left: &mut [f32; img_synth::WINDOW],
+    right: &mut [f32; img_synth::WINDOW],
+    ranges: &mut [(usize, usize); 2],
+    valid: &mut [bool; 2],
+) -> bool {
+    let mut frames = [usize::MAX; img_synth::WINDOW];
+    let mut next = [usize::MAX; img_synth::WINDOW];
+    let mut frac = [0.0_f32; img_synth::WINDOW];
+    let dir = if reverse { -1.0 } else { 1.0 };
+    let center_index = (img_synth::WINDOW / 2) as f64;
+    let mut minimum = usize::MAX;
+    let mut maximum = 0_usize;
+    for i in 0..img_synth::WINDOW {
+        let raw = center + (i as f64 - center_index) * dir;
+        let pos = map_img_position(raw, zone.span, looped, ping_pong).unwrap_or_else(|| {
+            // Extend a one-shot's edge value across the analysis window. Zero padding at the first
+            // frame creates a false broadband transient, especially for short/DC samples.
+            raw.clamp(zone.span.0, (zone.span.1 - 1.0).max(zone.span.0))
+        });
+        let at = pos.floor().max(0.0) as usize;
+        let neighbor = map_img_position(at as f64 + 1.0, zone.span, looped, ping_pong)
+            .map_or(usize::MAX, |n| n.floor().max(0.0) as usize);
+        frames[i] = at;
+        next[i] = neighbor;
+        frac[i] = (pos - at as f64) as f32;
+        minimum = minimum.min(at);
+        maximum = maximum.max(at);
+        // A loop can jump from the file's far end to its beginning. Keep that one seam sample out of
+        // the contiguous ring range; it is read through the ring's independent loop-frame cache below.
+        if neighbor != usize::MAX && neighbor.abs_diff(at) <= 1 {
+            minimum = minimum.min(neighbor);
+            maximum = maximum.max(neighbor);
+        }
+    }
+    left.fill(0.0);
+    right.fill(0.0);
+    if minimum == usize::MAX {
+        return true;
+    }
+    let mut split = img_synth::WINDOW;
+    if maximum.saturating_sub(minimum) >= RING_FRAMES {
+        let mut largest = 0_usize;
+        for i in 1..img_synth::WINDOW {
+            if frames[i] != usize::MAX && frames[i - 1] != usize::MAX {
+                let distance = frames[i].abs_diff(frames[i - 1]);
+                if distance > largest {
+                    largest = distance;
+                    split = i;
+                }
+            }
+        }
+    }
+    for slot in 0..2 {
+        let from = if slot == 0 { 0 } else { split };
+        let to = if slot == 0 { split } else { img_synth::WINDOW };
+        let mut lo = usize::MAX;
+        let mut hi = 0_usize;
+        for i in from..to {
+            if frames[i] != usize::MAX {
+                lo = lo.min(frames[i]);
+                hi = hi.max(frames[i]);
+                if next[i] != usize::MAX && next[i].abs_diff(frames[i]) <= 1 {
+                    lo = lo.min(next[i]);
+                    hi = hi.max(next[i]);
+                }
+            }
+        }
+        if lo == usize::MAX {
+            valid[slot] = false;
+            continue;
+        }
+        ranges[slot] = (lo, hi);
+        match &zone.sample {
+            Pcm::Ram(data) => {
+                let r = data.right.as_deref().unwrap_or(&data.left);
+                for i in from..to {
+                    if frames[i] == usize::MAX {
+                        continue;
+                    }
+                    let at = frames[i];
+                    let b = if next[i] == usize::MAX {
+                        0.0
+                    } else {
+                        r[next[i]]
+                    };
+                    let b_l = if next[i] == usize::MAX {
+                        0.0
+                    } else {
+                        data.left[next[i]]
+                    };
+                    left[i] = data.left[at] + frac[i] * (b_l - data.left[at]);
+                    right[i] = r[at] + frac[i] * (b - r[at]);
+                }
+                valid[slot] = true;
+            }
+            Pcm::Disk(_) => {
+                let Some(stream) = rings[slot] else {
+                    return false;
+                };
+                if !valid[slot] || !stream.retains(voice, lo) || !stream.retains(voice, hi) {
+                    stream.start(voice, zone_index, lo, false);
+                    // Keep the request alive while a live streamer fills it. `valid` means the
+                    // ring owns this source range, not that every requested frame is ready yet.
+                    valid[slot] = true;
+                }
+                stream.advance(voice, lo);
+                for i in from..to {
+                    if frames[i] == usize::MAX {
+                        continue;
+                    }
+                    let Some(a) = stream.frame(voice, frames[i]) else {
+                        return false;
+                    };
+                    let b = if next[i] == usize::MAX {
+                        (0.0, 0.0)
+                    } else if next[i].abs_diff(frames[i]) > 1 {
+                        let Some(frame) = stream.loop_frame(voice, zone_index, next[i]) else {
+                            return false;
+                        };
+                        frame
+                    } else {
+                        let Some(frame) = stream.frame(voice, next[i]) else {
+                            return false;
+                        };
+                        frame
+                    };
+                    left[i] = a.0 + frac[i] * (b.0 - a.0);
+                    right[i] = a.1 + frac[i] * (b.1 - a.1);
+                }
+                valid[slot] = true;
+            }
+        }
+    }
+    true
+}
+
+#[allow(clippy::too_many_arguments)]
+fn img_frame(
+    analyzer: &mut Analyzer,
+    img: &mut ImgVoice,
+    zone: &Playable,
+    rings: [Option<&Rings>; 2],
+    voice_index: usize,
+    zone_index: usize,
+    time: f32,
+    short: bool,
+    reverse: bool,
+    looped: Option<(f64, f64)>,
+    ping_pong: bool,
+    source_step: f64,
+    pitch_ratio: f64,
+    output_rate: f32,
+    smooth: f64,
+    smooth_large_jumps: bool,
+    block: &Block,
+    buffers: (&mut [f32; img_synth::WINDOW], &mut [f32; img_synth::WINDOW]),
+) -> ((f32, f32), bool) {
+    let mode_changed = img.initialized
+        && (img.short_loop != short
+            || img.looped != looped
+            || img.ping_pong != ping_pong
+            || img.reverse != reverse);
+    if mode_changed {
+        let mut replacement = ImgVoice::default();
+        replacement.synth = img.synth;
+        *img = replacement;
+    }
+    if !img.initialized {
+        img.short_loop = short;
+        img.reverse = reverse;
+        img.looped = looped;
+        img.ping_pong = ping_pong;
+        img.source = img_time_position(zone, time, reverse, short, looped);
+        img.time = time;
+        img.initialized = true;
+        img.analysis_wait = 0;
+    } else if img.time != time {
+        let target = img_time_position(zone, time, reverse, short, looped);
+        let current =
+            map_img_position(img.source, zone.span, looped, ping_pong).unwrap_or(img.source);
+        if smooth >= 1.0
+            || (smooth_large_jumps && (target - current).abs() > 0.1 * (zone.span.1 - zone.span.0))
+        {
+            img.source = target;
+            img.seek_remaining = 0.0;
+        } else {
+            img.source = current;
+            img.seek_remaining = target - current;
+        }
+        img.time = time;
+        img.ended = false;
+    }
+    if img.seek_remaining != 0.0 {
+        let delta = img.seek_remaining * smooth;
+        img.source += delta;
+        img.seek_remaining -= delta;
+        if img.seek_remaining.abs() < 1e-6 {
+            img.seek_remaining = 0.0;
+        }
+    }
+    let (left, right) = buffers;
+    let mut missed = false;
+    if img.ended {
+        // The previous source frame has already begun fading its partials to silence.
+    } else if img.analysis_wait == 0 {
+        let ready = img_window(
+            zone,
+            rings,
+            voice_index,
+            zone_index,
+            img_analysis_center(img.source, zone.span, reverse, looped),
+            reverse,
+            looped,
+            ping_pong,
+            left,
+            right,
+            &mut img.reader_ranges,
+            &mut img.reader_valid,
+        );
+        if ready {
+            let mode = block.img_frequency_mode;
+            let freq_scale = block.img_frequency_scale * if mode == 2 { 4.0 } else { 1.0 };
+            analyzer.analyze(
+                &mut img.synth,
+                left,
+                right,
+                zone.sample.sample_rate() as f32,
+                440.0 * 2.0_f32.powf((f32::from(zone.zone.root) - 69.0) / 12.0),
+                ImgControls {
+                    gain_scale: block.img_level_scale,
+                    gain_mix: block.img_mix,
+                    freq_scale,
+                    freq_mode: mode,
+                    form_shift: block.img_form_shift,
+                    form_mix: block.img_form_mix,
+                    sharp: block.img_sharp,
+                    gain_curve: block.img_level_curve,
+                    freq_curve: block.img_freq_curve,
+                },
+            );
+            img.analysis_wait = IMG_ANALYSIS_HOP as u16;
+        } else {
+            // A live streamer is still filling this bounded window. Retry in a short interval instead of moving past it.
+            img.analysis_wait = 16;
+            missed = true;
+        }
+    }
+    let output = img.synth.frame(pitch_ratio, output_rate);
+    if img.analysis_wait > 0 {
+        img.analysis_wait -= 1;
+    }
+    if !img.ended && img.synth.started() {
+        let direction = if reverse { -1.0 } else { 1.0 };
+        img.source += direction * source_step;
+        if looped.is_none() && map_img_position(img.source, zone.span, None, false).is_none() {
+            img.ended = true;
+            img.synth.silence();
+        }
+    }
+    (output, missed)
 }
 
 impl Voice {
@@ -382,6 +903,22 @@ struct Block {
     lfo_fade: f32,
     lfo_dest: usize,
     looping: bool,
+    img_time: f32,
+    img_speed: f32,
+    img_frequency_scale: f32,
+    img_mix: f32,
+    img_enabled: bool,
+    img_smooth: f64,
+    img_smooth_large_jumps: bool,
+    img_loop: usize,
+    img_sharp: f32,
+    img_level_curve: usize,
+    img_level_scale: f32,
+    img_freq_curve: usize,
+    img_frequency_mode: usize,
+    img_form_shift: f32,
+    img_form_mix: f32,
+    img_short_loop: bool,
 }
 
 /// A stepped selector over `n + 1` items: trunc(n·v) in `f32`.
@@ -443,6 +980,10 @@ pub struct DwSampler {
     zones: Vec<Playable>,
     /// The first [`STREAM_VOICES`] voices' rings, when a zone streams from disk.
     rings: Option<Arc<Rings>>,
+    /// Two bounded streamed ranges for IMG's analysis window; absent on samplers wholly in RAM.
+    img_rings: [Option<Arc<Rings>>; 2],
+    /// One shared FFT workspace; each voice carries only a fixed-size partial bank.
+    analyzer: Analyzer,
     params: [f32; PARAMS],
     voices: Box<[Voice]>,
     /// Per key, the zone it last picked.
@@ -457,6 +998,10 @@ pub struct DwSampler {
     bend: f32,
     midi: Midi,
     sample_rate: f32,
+    /// Current screen-audition anchor, also used by ordinary notes when Short Loop is enabled.
+    audition_time: f32,
+    /// A spectrum hold's screen-only anchor for ordinary piano-roll notes while Short Loop is enabled.
+    short_loop_time: Option<f32>,
 }
 
 impl DwSampler {
@@ -469,9 +1014,13 @@ impl DwSampler {
             .collect();
         Self {
             rings: Rings::new(zones.iter().map(|z| z.sample.disk()).collect()),
+            img_rings: std::array::from_fn(|_| {
+                Rings::new(zones.iter().map(|z| z.sample.disk()).collect())
+            }),
+            analyzer: Analyzer::new(),
             zones,
             params: DEFAULTS,
-            voices: vec![Voice::default(); VOICES].into_boxed_slice(),
+            voices: vec![Voice::default(); VOICES + 1].into_boxed_slice(),
             picks: [usize::MAX; 128],
             held: [0; 128],
             held_count: 0,
@@ -480,6 +1029,8 @@ impl DwSampler {
             bend: 0.0,
             midi,
             sample_rate,
+            audition_time: 0.0,
+            short_loop_time: None,
         }
     }
 
@@ -489,14 +1040,20 @@ impl DwSampler {
         self.rings.as_ref()
     }
 
+    /// IMG's two optional analysis-window readers. The engine registers these with the same streamer as
+    /// [`Self::rings`]. Without a streamer (offline rendering), each reader fills its own segment synchronously.
+    pub fn img_rings(&self) -> impl Iterator<Item = &Arc<Rings>> {
+        self.img_rings.iter().filter_map(Option::as_ref)
+    }
+
     /// A free voice for a note of `zone`. In a sampler that streams, a streamed zone's is one of the first
     /// [`STREAM_VOICES`], which have rings; any other zone's is one past them if one is free.
     fn free(&self, zone: usize) -> Option<usize> {
         let free = |mut slots: Range<usize>| slots.find(|&s| self.voices[s].stage == Stage::Off);
         match &self.rings {
             None => free(0..VOICES),
-            Some(rings) if rings.streams(zone) => free(0..STREAM_VOICES),
-            Some(_) => free(STREAM_VOICES..VOICES).or_else(|| free(0..STREAM_VOICES)),
+            Some(rings) if rings.streams(zone) => free(0..AUDITION_RING),
+            Some(_) => free(STREAM_VOICES..VOICES).or_else(|| free(0..AUDITION_RING)),
         }
     }
 
@@ -545,6 +1102,60 @@ impl DwSampler {
             .nth(nth)?;
         self.picks[usize::from(key)] = zone;
         Some(zone)
+    }
+
+    /// Starts an isolated preview with the same key-zone, pitch and envelope laws as piano-roll playback.
+    fn audition(&mut self, value: f32) {
+        let previous = &mut self.voices[AUDITION_VOICE];
+        if !value.is_finite()
+            || !(1.0..=128.0).contains(&value)
+            || !on(self.params[ENABLE])
+            || !set(self.params[IMG_ENABLE])
+        {
+            if previous.stage != Stage::Off {
+                previous.stage = Stage::Kill;
+            }
+            return;
+        }
+        let key = (value.round() as u8).saturating_sub(1);
+        if previous.stage.held() && previous.key == key {
+            return;
+        }
+        let shifted = i32::from(key) + pitch_shift(self.params[PITCH]);
+        let Some(zone) = (0..self.zones.len()).find(|&i| self.answers(i, shifted, 127)) else {
+            self.voices[AUDITION_VOICE].stage = Stage::Kill;
+            return;
+        };
+        let instant = self.params[ATTACK] <= 0.0 && self.midi.attack_flag == 0;
+        let reverse = set(self.params[REVERSE]);
+        let pos = if reverse {
+            self.zones[zone].span.1 - 1.0
+        } else {
+            self.zones[zone].span.0
+        };
+        if let Some(rings) = &self.rings {
+            rings.start(AUDITION_RING, zone, pos as usize, reverse);
+        }
+        for rings in self.img_rings.iter().flatten() {
+            rings.stop(AUDITION_RING);
+        }
+        self.voices[AUDITION_VOICE] = Voice {
+            stage: if instant { Stage::Decay } else { Stage::Attack },
+            level: if instant { 1.0 } else { 0.0 },
+            key,
+            zone,
+            pos,
+            reverse,
+            velocity: 1.0,
+            note_pan: 0.5,
+            pan: (1.0, 1.0),
+            lfo: Lfo {
+                random: 0.5,
+                level: 1.0,
+                ..Lfo::default()
+            },
+            ..Voice::default()
+        };
     }
 
     fn block(&self) -> Block {
@@ -596,6 +1207,30 @@ impl DwSampler {
             lfo_fade: lfo_attack_increment(p[LFO_ATTACK]),
             lfo_dest: step(p[LFO_DEST], 3),
             looping: set(p[LOOP]),
+            img_time: if set(p[IMG_SHORT_LOOP]) {
+                self.short_loop_time.unwrap_or(p[IMG_TIME]).clamp(0.0, 1.0)
+            } else {
+                p[IMG_TIME].clamp(0.0, 1.0)
+            },
+            img_speed: img_speed(p[IMG_SPEED]) * img_coarse(p[IMG_COARSE]),
+            img_frequency_scale: 2.0 * p[IMG_SCALE].clamp(0.0, 1.0),
+            img_mix: p[IMG_MIX].clamp(0.0, 1.0),
+            img_enabled: set(p[IMG_ENABLE]),
+            img_smooth: if p[IMG_SMOOTH] == 0.0 {
+                1.0
+            } else {
+                f64::from(1.0 - (-1.0 / ((0.005 + 0.5 * p[IMG_SMOOTH].powi(2)) * rate)).exp())
+            },
+            img_smooth_large_jumps: p[IMG_SMOOTH] > 0.5,
+            img_loop: img_menu(p[IMG_LOOP], 3),
+            img_sharp: bipolar(p[IMG_SHARP]),
+            img_level_curve: img_menu(p[IMG_LEVEL_CURVE], 6),
+            img_level_scale: img_scale(p[IMG_LEVEL_SCALE]),
+            img_freq_curve: img_menu(p[IMG_FREQ_CURVE], 6),
+            img_frequency_mode: img_menu(p[IMG_FREQ_MODE], 3),
+            img_form_shift: img_scale(p[IMG_FORM]),
+            img_form_mix: p[IMG_FORM_MIX],
+            img_short_loop: set(p[IMG_SHORT_LOOP]),
         }
     }
 }
@@ -621,7 +1256,17 @@ impl Instrument for DwSampler {
         if index == ENABLE && on(self.params[ENABLE]) && !on(value) {
             self.reset();
         }
-        self.params[index] = value;
+        if index == IMG_TIME {
+            // A direct Time edit or its automation supersedes the spectrum's temporary loop anchor.
+            self.short_loop_time = None;
+        }
+        // IMG controls are normalized. Keep the original sampler's historical raw-value laws, while hostile
+        // finite project/automation values cannot overflow new gain, sharpness, formant or frequency formulas.
+        self.params[index] = if index >= IMG_TIME {
+            value.clamp(0.0, 1.0)
+        } else {
+            value
+        };
     }
 
     // A note that arrives while Enable is off is ignored.
@@ -640,7 +1285,9 @@ impl Instrument for DwSampler {
         let note_pan = pan.clamp(0.0, 1.0);
         let pan = pan_gains(note_pan);
         if set(self.params[MONO]) {
-            if others_held && let Some(voice) = self.voices.iter_mut().find(|v| v.stage.held()) {
+            if others_held
+                && let Some(voice) = self.voices[..VOICES].iter_mut().find(|v| v.stage.held())
+            {
                 // A legato hand-over keeps the voice's zone and position and glides to the key.
                 voice.glide += f32::from(voice.key) - f32::from(key);
                 voice.key = key;
@@ -650,7 +1297,10 @@ impl Instrument for DwSampler {
                 self.hold(key);
                 return;
             }
-            for voice in self.voices.iter_mut().filter(|v| v.stage != Stage::Off) {
+            for voice in self.voices[..VOICES]
+                .iter_mut()
+                .filter(|v| v.stage != Stage::Off)
+            {
                 voice.stage = Stage::Kill;
             }
         }
@@ -693,8 +1343,7 @@ impl Instrument for DwSampler {
         self.unhold(key);
         if set(self.params[MONO]) {
             let top = self.held[..self.held_count].last().copied();
-            if let Some(voice) = self
-                .voices
+            if let Some(voice) = self.voices[..VOICES]
                 .iter_mut()
                 .find(|v| v.stage.held() && v.key == key)
             {
@@ -709,7 +1358,7 @@ impl Instrument for DwSampler {
             }
         } else {
             // A key's note-off releases every voice playing it.
-            self.voices
+            self.voices[..VOICES]
                 .iter_mut()
                 .filter(|v| v.key == key)
                 .for_each(Voice::release);
@@ -718,7 +1367,7 @@ impl Instrument for DwSampler {
 
     fn all_notes_off(&mut self) {
         self.held_count = 0;
-        self.voices.iter_mut().for_each(Voice::release);
+        self.voices[..VOICES].iter_mut().for_each(Voice::release);
     }
 
     fn reset(&mut self) {
@@ -728,6 +1377,9 @@ impl Instrument for DwSampler {
         if let Some(rings) = &self.rings {
             (0..VOICES).for_each(|voice| rings.stop(voice));
         }
+        for rings in self.img_rings() {
+            (0..STREAM_VOICES).for_each(|voice| rings.stop(voice));
+        }
     }
 
     fn process(&mut self, left: &mut [f32], right: &mut [f32], context: ProcessContext) {
@@ -735,24 +1387,53 @@ impl Instrument for DwSampler {
         let Self {
             zones,
             voices,
+            audition_time,
+            short_loop_time: _,
             rng,
             sample_rate,
             rings,
+            img_rings,
+            analyzer,
             ..
         } = self;
         let rate = *sample_rate;
         let beats_per_frame = f64::from(context.tempo_bpm) / (60.0 * f64::from(rate));
-        for (index, voice) in voices.iter_mut().enumerate() {
+        let mut analysis_left = [0.0; img_synth::WINDOW];
+        let mut analysis_right = [0.0; img_synth::WINDOW];
+        for (slot, voice) in voices.iter_mut().enumerate() {
+            let audition = slot == AUDITION_VOICE;
+            let index = if audition { AUDITION_RING } else { slot };
+            let img_short_loop = block.img_short_loop || audition;
             if voice.stage == Stage::Off {
                 continue;
             }
             let zone = &zones[voice.zone];
             let sample = &zone.sample;
             let disk = rings.as_deref().filter(|_| matches!(sample, Pcm::Disk(_)));
+            let img_enabled = block.img_enabled;
+            let img_time = if audition {
+                *audition_time
+            } else {
+                block.img_time
+            };
+            if !img_enabled && voice.img.initialized {
+                voice.img = ImgVoice::default();
+                for rings in img_rings.iter().flatten() {
+                    rings.stop(index);
+                }
+            }
+            if voice.dry_done && !img_enabled {
+                voice.stage = Stage::Off;
+                if let Some(rings) = disk {
+                    rings.stop(index);
+                }
+                continue;
+            }
             if let Some(rings) = disk {
                 rings.advance(index, voice.pos as usize);
             }
             let mut short = false;
+            let mut img_missed = false;
             let rate_ratio = f64::from(sample.sample_rate()) / f64::from(rate);
             let root = f32::from(zone.zone.root);
             // Semitones a key: exactly 1 but for an SFZ's `pitch_keytrack`.
@@ -760,6 +1441,20 @@ impl Instrument for DwSampler {
             let decay_ramp = zone.zone.floats[1] > 0.0;
             let zone_gain = if block.looping { zone.zone.gain } else { 1.0 };
             let looped = zone.looped.filter(|_| block.looping && !voice.reverse);
+            let img_loop = if img_short_loop {
+                Some(short_region(zone, img_time, voice.reverse))
+            } else {
+                match block.img_loop {
+                    0 => zone.looped,
+                    1 => None,
+                    _ => Some(zone.looped.unwrap_or(zone.span)),
+                }
+            }
+            .filter(|(start, end)| end > start);
+            let img_ping_pong = !img_short_loop && block.img_loop == 3;
+            let img_streams = img_rings
+                .each_ref()
+                .map(|r| r.as_deref().filter(|_| matches!(sample, Pcm::Disk(_))));
             for (frame, (out_l, out_r)) in left.iter_mut().zip(right.iter_mut()).enumerate() {
                 let filter_env = voice.filter_env.advance(&block.filter_env);
                 let pitch_env = voice.pitch_env.advance(&block.pitch_env);
@@ -800,18 +1495,71 @@ impl Instrument for DwSampler {
                 voice.lfo.level += (level_target - voice.lfo.level) * SMOOTH;
                 voice.lfo.pan = flush(voice.lfo.pan + (pan_target - voice.lfo.pan) * SMOOTH);
 
-                let (dry_l, dry_r) = match (sample, disk) {
-                    (Pcm::Ram(data), _) => read(data, voice.pos, looped),
-                    (Pcm::Disk(_), Some(rings)) => {
-                        let frame = read_disk(rings, index, voice.pos, looped);
-                        short |= frame.is_none();
-                        frame.unwrap_or_default()
-                    }
-                    (Pcm::Disk(_), None) => (0.0, 0.0),
+                let lfo_octaves = if block.lfo_dest == LFO_FREQUENCY {
+                    l * l.abs()
+                } else {
+                    0.0
                 };
-                let wet_l = voice.filter.process(block.filter, 0, dry_l);
+                let octaves = ((pitch - root) * track + zone.zone.tune / 100.0) / 12.0
+                    + block.pitch_env_octaves * pitch_env.powi(3)
+                    + lfo_octaves;
+                let step = rate_ratio * f64::from(octaves.exp2()) * f64::from(block.pitch_ratio);
+                let (signal_l, signal_r) = if img_enabled {
+                    let (spectral, missed) = img_frame(
+                        analyzer,
+                        &mut voice.img,
+                        zone,
+                        img_streams,
+                        index,
+                        voice.zone,
+                        img_time,
+                        img_short_loop,
+                        voice.reverse,
+                        img_loop,
+                        img_ping_pong,
+                        rate_ratio * f64::from(block.img_speed),
+                        f64::from(octaves.exp2() * block.pitch_ratio),
+                        rate,
+                        block.img_smooth,
+                        block.img_smooth_large_jumps,
+                        &block,
+                        (&mut analysis_left, &mut analysis_right),
+                    );
+                    img_missed |= missed;
+                    if !voice.img.synth.started() {
+                        // A live disk window may not have arrived yet. Keep the original DW cursor audible
+                        // until IMG can analyze its first complete frame. `missed` is only set on retry frames;
+                        // between retries, the pending analysis window must still keep the dry cursor audible.
+                        match (sample, disk) {
+                            (Pcm::Ram(data), _) => read(data, voice.pos, looped),
+                            (Pcm::Disk(_), Some(rings)) => {
+                                let frame = read_disk(rings, index, voice.pos, looped);
+                                short |= frame.is_none();
+                                frame.unwrap_or_default()
+                            }
+                            (Pcm::Disk(_), None) => (0.0, 0.0),
+                        }
+                    } else {
+                        spectral
+                    }
+                } else {
+                    if voice.dry_done {
+                        (0.0, 0.0)
+                    } else {
+                        match (sample, disk) {
+                            (Pcm::Ram(data), _) => read(data, voice.pos, looped),
+                            (Pcm::Disk(_), Some(rings)) => {
+                                let frame = read_disk(rings, index, voice.pos, looped);
+                                short |= frame.is_none();
+                                frame.unwrap_or_default()
+                            }
+                            (Pcm::Disk(_), None) => (0.0, 0.0),
+                        }
+                    }
+                };
+                let wet_l = voice.filter.process(block.filter, 0, signal_l);
                 let wet_r = if sample.stereo() {
-                    voice.filter.process(block.filter, 1, dry_r)
+                    voice.filter.process(block.filter, 1, signal_r)
                 } else {
                     wet_l
                 };
@@ -854,16 +1602,9 @@ impl Instrument for DwSampler {
                     Stage::Off => {}
                 }
 
-                let lfo_octaves = if block.lfo_dest == LFO_FREQUENCY {
-                    l * l.abs()
-                } else {
-                    0.0
-                };
-                let octaves = ((pitch - root) * track + zone.zone.tune / 100.0) / 12.0
-                    + block.pitch_env_octaves * pitch_env.powi(3)
-                    + lfo_octaves;
-                let step = rate_ratio * f64::from(octaves.exp2()) * f64::from(block.pitch_ratio);
-                if voice.reverse {
+                if voice.dry_done {
+                    // A slower or frozen IMG source keeps sounding with the same note envelope.
+                } else if voice.reverse {
                     voice.pos -= step;
                 } else {
                     voice.pos += step;
@@ -883,6 +1624,9 @@ impl Instrument for DwSampler {
                 }
                 // A voice ends where its sample (its zone's `end`) does.
                 if !(zone.span.0..zone.span.1).contains(&voice.pos) {
+                    voice.dry_done = true;
+                }
+                if (voice.dry_done && !img_enabled) || (img_enabled && voice.img.finished()) {
                     voice.stage = Stage::Off;
                 }
                 if voice.stage == Stage::Off {
@@ -891,6 +1635,14 @@ impl Instrument for DwSampler {
             }
             if let Some(rings) = rings.as_deref() {
                 if short {
+                    rings.underrun();
+                }
+                if voice.stage == Stage::Off {
+                    rings.stop(index);
+                }
+            }
+            for rings in img_rings.iter().flatten() {
+                if img_missed {
                     rings.underrun();
                 }
                 if voice.stage == Stage::Off {
@@ -921,7 +1673,15 @@ impl Instrument for DwSampler {
 
     /// PB Range, as the panel's codec reads it: round(12v) within 1…12.
     fn set_setting(&mut self, key: u32, value: f32) {
-        if key == PB_RANGE_SETTING && value.is_finite() {
+        if key == IMG_AUDITION {
+            self.audition(value);
+        } else if key == IMG_AUDITION_TIME {
+            if value.is_finite() {
+                let value = value.clamp(0.0, 1.0);
+                self.audition_time = value;
+                self.short_loop_time = Some(value);
+            }
+        } else if key == PB_RANGE_SETTING && value.is_finite() {
             self.midi.pb_range = (value * 12.0).round().clamp(1.0, 12.0) as u8;
         }
     }

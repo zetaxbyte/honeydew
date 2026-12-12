@@ -479,6 +479,16 @@ enum MoreOp {
 const FLOATING: [&str; 4] = ["Copy", "Delete", "Snap", "More..."];
 
 impl PianoRoll {
+    /// Pitch for a rack-panel audition: an actively touched piano-roll key first, otherwise its lone selected note,
+    /// then the last row touched on this roll (the grid cursor starts at middle C).
+    pub(crate) fn preview_key(&self) -> u8 {
+        let mut selected = self.seen.iter().zip(&self.selected).filter(|(_, on)| **on);
+        match (selected.next(), selected.next()) {
+            (Some((Event::Note { key, .. }, _)), None) => *key,
+            _ => self.cursor.1,
+        }
+    }
+
     pub fn new(channel: usize, lane: usize, clip_id: Option<u32>) -> Self {
         Self {
             channel,
@@ -707,11 +717,19 @@ impl PianoRoll {
             match finger {
                 Finger::Down(id, p) => {
                     self.keys_down.retain(|k| k.0 != id);
-                    self.keys_down.push((id, g.key(p.y)));
+                    let key = g.key(p.y);
+                    self.keys_down.push((id, key));
+                    if let Some(key) = key {
+                        self.cursor.1 = key;
+                    }
                 }
                 Finger::Move(id, p) => {
+                    let key = g.key(p.y);
                     if let Some(k) = self.keys_down.iter_mut().find(|k| k.0 == id) {
-                        k.1 = g.key(p.y);
+                        k.1 = key;
+                    }
+                    if let Some(key) = key {
+                        self.cursor.1 = key;
                     }
                 }
                 Finger::Up(id, _) => self.keys_down.retain(|k| k.0 != id),

@@ -4,7 +4,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use honeydew_audio::ProcessContext;
-use honeydew_audio::dw_sampler::{DwSampler, DwZone};
+use honeydew_audio::dw_sampler::{
+    DwSampler, DwZone, IMG_ENABLE, IMG_MIX, IMG_SCALE, IMG_SPEED, IMG_TIME,
+};
 use honeydew_audio::dwp::{Midi, Zone};
 use honeydew_audio::flac_writer::flac;
 use honeydew_audio::instrument::Instrument;
@@ -35,6 +37,18 @@ fn both(path: &PathBuf, starts: &[usize]) -> (Pcm, Pcm, Arc<Streamed>) {
     assert_eq!(source.frames, whole.frames());
     let streamed = Arc::new(Streamed::new(source, starts).unwrap());
     (Pcm::Ram(whole), Pcm::Disk(streamed.clone()), streamed)
+}
+
+#[test]
+fn dw_source_spectrum_matches_ram_when_sample_windows_stream_from_disk() {
+    let path = long_flac("dw-image.flac", 2);
+    let (ram, disk, _) = both(&path, &[0]);
+    let range = RATE as usize / 3..RATE as usize * 2;
+    let memory = honeydew_audio::sample_image::render(&ram, range.clone(), || false).unwrap();
+    let streamed = honeydew_audio::sample_image::render(&disk, range, || false).unwrap();
+    assert_eq!(streamed.levels, memory.levels);
+    assert_eq!(streamed.low_hz, memory.low_hz);
+    assert_eq!(streamed.high_hz, memory.high_hz);
 }
 
 fn sfz_player(text: &str, pcm: Pcm) -> SoundFontPlayer {
@@ -79,6 +93,11 @@ fn render(
 }
 
 fn assert_same(streamed: &[f32], whole: &[f32]) {
+    assert_same_frames(streamed, whole);
+    assert!(whole.iter().any(|s| s.abs() > 0.1), "silent");
+}
+
+fn assert_same_frames(streamed: &[f32], whole: &[f32]) {
     let off = streamed
         .iter()
         .zip(whole)
@@ -87,7 +106,7 @@ fn assert_same(streamed: &[f32], whole: &[f32]) {
         off, None,
         "the streamed render left the whole one at sample {off:?}"
     );
-    assert!(whole.iter().any(|s| s.abs() > 0.1), "silent");
+    assert!(whole.iter().all(|s| s.is_finite()));
 }
 
 const ONE_SHOT: &str = "<region> sample=x.flac pitch_keycenter=60 loop_mode=one_shot";
@@ -188,6 +207,129 @@ fn a_streamed_loop_loops_and_a_reversed_zone_plays_from_its_end() {
     assert_same(&streamed, &whole);
 }
 
+/// IMG analyzes bounded windows besides the dry cursor. Fractional pitch, live Time seeks, loop wraps and reverse
+/// all read the same real frames from disk as from decoded memory, including outside every cached head.
+#[test]
+fn dw_img_windows_and_live_seeks_render_streamed_sources_as_the_whole_decode() {
+    let path = long_flac("dw-img.flac", 3);
+    let frames = 3 * RATE as usize;
+    let (start, end) = (RATE, 5 * RATE / 2);
+    let (ram, disk, _) = both(&path, &[0, start as usize, frames - head_frames(RATE)]);
+    let zone = Zone {
+        root: 60,
+        loop_mode: 2,
+        loop_start: start,
+        loop_end: end,
+        ..Zone::default()
+    };
+    for mode in 0..4 {
+        for reverse in [false, true] {
+            let capture = |sample: Pcm| {
+                let mut dw =
+                    DwSampler::new(RATE as f32, vec![DwZone { zone, sample }], Midi::default());
+                for (index, value) in [
+                    (4, 0.63),
+                    (8, f32::from(u8::from(reverse))),
+                    (IMG_ENABLE, 1.0),
+                    (IMG_TIME, 0.68),
+                    (IMG_SPEED, 0.25),
+                    (IMG_SCALE, 0.65),
+                    (IMG_MIX, 0.65),
+                ] {
+                    dw.set_parameter(index, value);
+                }
+                if mode != 0 {
+                    use honeydew_audio::dw_sampler::{
+                        IMG_COARSE, IMG_FORM, IMG_FORM_MIX, IMG_FREQ_CURVE, IMG_FREQ_MODE,
+                        IMG_LEVEL_CURVE, IMG_LEVEL_SCALE, IMG_LOOP, IMG_SHARP, IMG_SMOOTH,
+                    };
+                    for (index, value) in [
+                        (IMG_LOOP, mode as f32 / 3.0),
+                        (IMG_COARSE, 0.55),
+                        (IMG_SMOOTH, 0.4),
+                        (IMG_SHARP, 0.8),
+                        (IMG_LEVEL_CURVE, 4.0 / 6.0),
+                        (IMG_LEVEL_SCALE, 0.4),
+                        (IMG_FREQ_CURVE, 2.0 / 6.0),
+                        (IMG_FREQ_MODE, 2.0 / 3.0),
+                        (IMG_FORM, 0.6),
+                        (IMG_FORM_MIX, 0.35),
+                    ] {
+                        dw.set_parameter(index, value);
+                    }
+                }
+                assert_eq!(
+                    dw.img_rings().count(),
+                    usize::from(dw.rings().is_some()) * 2
+                );
+                dw.note_on(65, 1.0, 0.5);
+                let mut output = Vec::new();
+                for block in 0..360 {
+                    if block == 17 || block == 100 {
+                        let time = if block == 17 {
+                            0.31
+                        } else if reverse {
+                            0.0
+                        } else {
+                            0.7
+                        };
+                        dw.set_parameter(IMG_TIME, time);
+                    }
+                    let (mut left, mut right) = ([0.0; 513], [0.0; 513]);
+                    dw.process(&mut left, &mut right, context());
+                    output.extend(left.into_iter().zip(right).flat_map(|(l, r)| [l, r]));
+                }
+                assert!(dw.rings().is_none_or(|r| r.underruns() == 0));
+                assert!(dw.img_rings().all(|r| r.underruns() == 0));
+                output
+            };
+            assert_same(&capture(disk.clone()), &capture(ram.clone()));
+        }
+    }
+}
+
+/// An IMG note starting outside the cache uses the original DW cursor until its first analysis window is ready.
+/// A deliberately stalled streamer makes that fallback deterministic, without a wall-clock performance assertion.
+#[test]
+fn a_live_img_seek_uses_dw_audio_until_its_analysis_window_is_ready() {
+    let path = long_flac("dw-img-wait.flac", 3);
+    let (ram, disk, _) = both(&path, &[0]);
+    let make = |sample| {
+        DwSampler::new(
+            RATE as f32,
+            vec![DwZone {
+                zone: Zone {
+                    root: 60,
+                    ..Zone::default()
+                },
+                sample,
+            }],
+            Midi::default(),
+        )
+    };
+    let mut live = make(disk);
+    let mut dry = make(ram);
+    live.set_parameter(IMG_ENABLE, 1.0);
+    live.set_parameter(IMG_TIME, 0.68);
+    live.set_parameter(IMG_SPEED, 0.25);
+    live.set_parameter(IMG_SCALE, 0.65);
+    live.set_parameter(IMG_MIX, 1.0);
+    let streamer = Streamer::spawn();
+    streamer.stall(true);
+    streamer.register(live.rings().unwrap());
+    for rings in live.img_rings() {
+        streamer.register(rings);
+    }
+    assert_same(
+        &render(&mut live, 65, 4096, 256, || {}),
+        &render(&mut dry, 65, 4096, 256, || {}),
+    );
+    assert!(
+        live.img_rings().all(|rings| rings.underruns() > 0),
+        "missing data stays counted"
+    );
+}
+
 /// A player of [`VOICES`] voices that streams keeps rings for its first [`STREAM_VOICES`] alone: a streamed note past
 /// them steals the oldest streamed voice, never an older one playing from memory.
 #[test]
@@ -236,4 +378,145 @@ fn a_whole_decode_and_a_stream_agree_on_a_wav_too() {
     let whole: SampleData = decode(&bytes).unwrap();
     let streamed = Streamed::new(Source::open(&path).unwrap(), &[0]).unwrap();
     assert_eq!(streamed.whole().unwrap(), whole);
+}
+
+#[test]
+fn dw_img_short_loop_wraps_at_high_pitch_match_ram_without_missing_disk_frames() {
+    use honeydew_audio::dw_sampler::IMG_LOOP;
+    let wave: Vec<f32> = (0..3 * RATE)
+        .map(|i| 0.4 * (i as f32 * 0.23).sin())
+        .collect();
+    let dir = std::env::temp_dir().join(format!("honeydew-stream-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("dw-short-loop.wav");
+    std::fs::write(
+        &path,
+        honeydew_audio::wav_writer::float32_wav(RATE, &[wave]),
+    )
+    .unwrap();
+    let (ram, disk, _) = both(&path, &[0]);
+    let start = 2 * RATE;
+    let zone = Zone {
+        root: 60,
+        loop_mode: 2,
+        loop_start: start,
+        loop_end: start + 32,
+        ..Zone::default()
+    };
+    for (mode, reverse, key) in [
+        (0, false, 64),
+        (2, false, 64),
+        (2, true, 64),
+        (3, false, 64),
+        (3, true, 64),
+        (3, false, 100),
+    ] {
+        let capture = |sample: Pcm| {
+            let frames = sample.frames();
+            let mut dw =
+                DwSampler::new(RATE as f32, vec![DwZone { zone, sample }], Midi::default());
+            let offset = f64::from(start + 24) / (frames - 1) as f64;
+            let time = if reverse { 1.0 - offset } else { offset } as f32;
+            for (param, value) in [
+                (3, 1.0),
+                (8, f32::from(u8::from(reverse))),
+                (IMG_ENABLE, 1.0),
+                (IMG_SCALE, 1.0),
+                (IMG_SPEED, 0.0),
+                (IMG_TIME, time),
+                (IMG_MIX, 1.0),
+                (IMG_LOOP, mode as f32 / 3.0),
+            ] {
+                dw.set_parameter(param, value);
+            }
+            // key64 + Pitch24 + Scale2octaves advances about20frames in a32-frame loop. A wrap moves the
+            // mapped cursor backwards by only12frames: distance-based wrap detection misses it. Key100 also
+            // crosses several ping-pong turns in one read, possibly returning to the same direction.
+            let out = render(&mut dw, key, 128, 128, || {});
+            assert!(
+                dw.img_rings().all(|rings| rings.underruns() == 0),
+                "mode {mode}, reverse {reverse}, key {key}"
+            );
+            out
+        };
+        assert_same_frames(&capture(disk.clone()), &capture(ram.clone()));
+    }
+}
+
+#[test]
+fn dw_selected_quarter_second_loops_match_ram_across_ring_capacity_and_at_the_sample_end() {
+    use honeydew_audio::dw_sampler::{IMG_AUDITION, IMG_AUDITION_TIME, IMG_COARSE, IMG_SHORT_LOOP};
+    use honeydew_audio::stream::RING_FRAMES;
+
+    let dir = std::env::temp_dir().join(format!("honeydew-stream-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for source_rate in [48_000, 96_000] {
+        let quarter_second = source_rate as usize / 4;
+        assert!(quarter_second > RING_FRAMES / 2);
+        assert_eq!(quarter_second < RING_FRAMES, source_rate == 48_000);
+        let wave: Vec<f32> = (0..3 * source_rate)
+            .map(|i| 0.4 * (i as f32 * 0.23).sin())
+            .collect();
+        let path = dir.join(format!("dw-selected-loop-{source_rate}.wav"));
+        std::fs::write(
+            &path,
+            honeydew_audio::wav_writer::float32_wav(source_rate, &[wave]),
+        )
+        .unwrap();
+        // Keep only the beginning cached. The selected end region must come from the disk rings.
+        let (ram, disk, _) = both(&path, &[0]);
+        for (reverse, fine, coarse, key, audition) in [
+            (false, 0.5, 0.5, 60, false),
+            (false, 0.25, 0.5, 72, false),
+            (false, 0.0, 0.5, 100, true),
+            (false, 0.5, 0.625, 100, false),
+            (true, 0.5, 0.5, 60, false),
+            (true, 0.25, 0.375, 72, true),
+            (true, 0.0, 0.5, 100, false),
+        ] {
+            let capture = |sample: Pcm| {
+                let mut dw = DwSampler::new(
+                    RATE as f32,
+                    vec![DwZone {
+                        zone: Zone {
+                            root: 60,
+                            ..Zone::default()
+                        },
+                        sample,
+                    }],
+                    Midi::default(),
+                );
+                let time = if reverse { 0.0 } else { 1.0 };
+                for (param, value) in [
+                    (IMG_ENABLE, 1.0),
+                    (8, f32::from(u8::from(reverse))),
+                    (IMG_TIME, time),
+                    (IMG_SPEED, fine),
+                    (IMG_COARSE, coarse),
+                    (IMG_SHORT_LOOP, 1.0),
+                ] {
+                    dw.set_parameter(param, value);
+                }
+                if audition {
+                    dw.set_setting(IMG_AUDITION_TIME, time);
+                    dw.set_setting(IMG_AUDITION, f32::from(key) + 1.0);
+                } else {
+                    dw.note_on(key, 1.0, 0.5);
+                }
+                let mut out = Vec::new();
+                for _ in 0..160 {
+                    let (mut left, mut right) = ([0.0; 513], [0.0; 513]);
+                    dw.process(&mut left, &mut right, context());
+                    out.extend(left.into_iter().zip(right).flat_map(|(l, r)| [l, r]));
+                }
+                assert!(
+                    dw.img_rings().all(|rings| rings.underruns() == 0),
+                    "{source_rate} Hz, reverse {reverse}, fine {fine}, coarse {coarse}, key {key}"
+                );
+                assert!(out.iter().all(|value| value.is_finite()));
+                out
+            };
+            assert_same_frames(&capture(disk.clone()), &capture(ram.clone()));
+        }
+    }
 }

@@ -25,6 +25,11 @@ pub struct State {
 }
 
 impl State {
+    /// Pitch most recently chosen on this roll, or the lone selected note/current cursor when no piano key is held.
+    pub(crate) fn preview_key(&self, channel: usize) -> u8 {
+        self.rolls.get(&channel).map_or(60, PianoRoll::preview_key)
+    }
+
     /// Opens the `Generate` panel of `channel`'s roll from the transport bar's GENERATE button (PR #87). A channel
     /// with no roll yet gets one; a second tap writes another progression.
     pub(crate) fn open_generate(&mut self, ctx: &egui::Context, song: &Song, channel: usize) {
