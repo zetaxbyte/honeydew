@@ -6,11 +6,10 @@
 //! Layout inside the rect it is given: the ruler strip on top, with the snap button in its left corner (the close X is
 //! the app's, shared by the bottom editors: [`crate::ui::split::close_button`]); a vertical mini keyboard on the left;
 //! the note grid in the rest, over the graph lane (`Vel` / `Pan`, [`graph_lane`]) while its tab shows it. The x axis
-//! is the clip's content (tick 0 = content start). The grid background: no beat bands; rows light by scale and
-//! instrument range, lit by selection and sound, the shared adaptive beat marks, root lines, and black α 0.15 past the
-//! loop end ([`paint_grid`], [`paint_notes`]). With Settings `Show key names` on, a note wide enough names its key on
-//! it, `C5` or `F#4` (#154: the octave as the key column's C labels). The channel's name sits at the
-//! grid's top-left, under the ruler (#154, Honeydew's own: [`paint_name`]).
+//! is the clip's content (tick 0 = content start). The blue-grey grid shows the project scale,
+//! sounding keys, adaptive beat marks, root lines and a darker area past the loop end. Notes are mint, turning red
+//! when selected. With Settings `Show key names` on, the column and wide notes show pitches with octaves, e.g.
+//! `C5` or `F#4`. The channel name sits under the ruler at the top left of the grid.
 //!
 //! Gestures on the grid, each decided from its touch-down by the shared law ([`gesture::is_long`],
 //! [`gesture::left_calm`]): within the 0.5 U calm zone a release after ≤ 0.3 s is a tap and after > 0.3 s a long press,
@@ -23,10 +22,9 @@
 //!   handles and floating row, after a re-check on its exact row (a tap in the 0.2-row margin selects nothing). So a
 //!   second tap deselects: a tap never deletes a note.
 //! - Long press on a note: the touch-down's selection shows its handles and floating row; it never toggles.
-//! - The selection frame: the selected notes' box (earliest start to latest end, the highest note's row top to the
-//!   lowest one's row bottom, one note's own rect) pulses, `text` at α 0.15 + 0.05·cos(2π·p), p + 0.0125 a drawn frame
-//!   ([`clips::paint_pulse`]), whenever a note is selected: a marquee's catch, a quiet selection and a drag's notes
-//!   too. Its handles ([`clips::editor_handles`]), drawn while the selection shows and no touch holds its notes, grow
+//! - Each selected note turns red, including during a marquee, a quiet selection and a drag. The selection's
+//!   bounds run from the earliest start to the latest end and the highest row to the lowest. The handles
+//!   ([`clips::editor_handles`]), drawn while the selection shows and no touch holds its notes, grow
 //!   while held and wobble at their release:
 //!   - the end capsule, 0.15 U right of the box, vertically centred on it: every selected note's length changes by as
 //!     much as the box's width ([`stretch_to`]);
@@ -94,7 +92,7 @@
 //!   the project key and scale; `Disable` sets the scale to Chromatic. Without an exact fit, `Choose` lists the closest
 //!   ones.
 //! - `Toggle Slide` flips each note's slide flag. A slide note has a look of its own (#130, #102):
-//!   `background` stripes slanting across its fill and a `background` ▶ at its start ([`paint_slide`]).
+//!   diagonal stripes and a ▶ at its start in the label colour ([`paint_slide`]).
 //! - `Slice...` (GitHub #62) turns the popup into the slice choices
 //!   ([`slice_items`]): a piece length (1/4 … 1/32, 1/8T, 1/16T) or 2, 3, 4 or 8 equal parts. Each selected note
 //!   becomes consecutive selected notes covering it, as [`slice_selected`] cuts them; a tap outside or Escape cancel.
@@ -154,7 +152,7 @@ use crate::ui::drum_grid::edit::{MARK_GAP, grid_lines, mark_spacing};
 use crate::ui::edit_keys::{self, EditKey};
 use crate::ui::graph_lane::{self, GraphLane, Prop};
 use crate::ui::insert;
-use crate::ui::keyboard::{key_name, octave_label};
+use crate::ui::keyboard::{is_black, key_name, octave_label};
 use crate::ui::popup::{self, PopupItem};
 use crate::ui::region::{self, RegionOp, TimeRange};
 use crate::ui::scroller::{self, Axis, Scroller, X, Y, Zones};
@@ -177,10 +175,8 @@ const BEAT_U: f32 = 2.0;
 const BEAT_U_RANGE: [f32; 2] = [1.0 / 32.0, 32.0];
 const ROW_U: f32 = 0.5;
 const ROW_U_RANGE: [f32; 2] = [1.0 / 16.0, 4.0];
-/// The vertical key column: a C row's channel-colour bar is 0.1 U wide (ceil to whole px), its label starts 0.08 U
-/// after the bar at 0.95 × the row height (its cap height half the row), up to 12 pt; below 6 pt the row has no label.
-const ROOT_BAR: f32 = 0.1;
-const LABEL_GAP: f32 = 0.08;
+/// Inset from the note or key edge, in U. Labels follow row height within the legible size range.
+const LABEL_GAP: f32 = 0.05;
 const LABEL_SHARE: f32 = 0.95;
 const LABEL_PT: [f32; 2] = [6.0, 12.0];
 /// The channel's name at the grid's top-left (#154): its plate's inset from the grid's corner and its text's padding
@@ -193,12 +189,12 @@ const NAME_ALPHA: f32 = 0.6;
 // Colour treatments of theme roles.
 /// Ghost notes: their channel colour at this alpha (0.35 read too bold, #94).
 pub(crate) const GHOST_ALPHA: f32 = 0.2;
-/// A slide note's stripes (#130): `background` at this alpha, this many U wide and apart; its ▶ is this share of the
+/// A slide note's stripes (#130): label ink at this alpha, this many U wide and apart; its ▶ is this share of the
 /// row's height wide.
 const SLIDE_ALPHA: f32 = 0.4;
 const SLIDE_STRIPE: [f32; 2] = [0.06, 0.3];
 const SLIDE_ARROW: f32 = 0.6;
-/// Rows that sound or hold a selected note: the channel colour at this alpha.
+/// Sounding rows use a faint channel tint.
 const LIT_ALPHA: f32 = 0.1;
 /// The graph lane: its guides' and its (and the grid's) past-the-end overlay's black alpha (0.2 and 0.15).
 const GUIDE_ALPHA: u8 = 51;
@@ -301,7 +297,7 @@ pub struct RollOptions {
     /// Setting `Continuous scrolling during playback`: the view follows the playhead.
     pub continuous: bool,
     /// The keys sounding on the roll's channel from the keyboard, typed notes and MIDI, and the engine's keys at the
-    /// channel's input (song playback, previews), bit k for key k: their rows are lit (grid background step 4), with
+    /// channel's input (song playback, previews), bit k for key k: their rows are lit along with
     /// the roll's own sounds.
     pub sounding: u128,
     /// The roll's clip is a take being recorded: it shows live and read-only (module docs; Honeydew's own).
@@ -345,8 +341,7 @@ pub struct PianoRoll {
     pub graph_tab_shift: f32,
     /// The floating buttons over the selection.
     pub(crate) row: clips::FloatingRow,
-    /// The selection box's pulse ([`clips::paint_pulse`]) and its handles' press animation.
-    pulse: f32,
+    /// The selection handles' press animation.
     press: clips::HandlePress,
     /// What a new note takes.
     pub(crate) remembered: Remembered,
@@ -510,7 +505,6 @@ impl PianoRoll {
             value_snap: [ValueSnap::OFF; 2],
             graph_tab_shift: 0.0,
             row: clips::FloatingRow::default(),
-            pulse: 0.0,
             press: clips::HandlePress::default(),
             remembered: Remembered::default(),
             gate: None,
@@ -773,7 +767,7 @@ impl PianoRoll {
         let gap = Rect::from_x_y_ranges(keys.right()..=grid.left(), body.y_range());
         (ui.painter()).rect_filled(gap, 0.0, cx.theme.colors.background.to_color32());
         let grid_painter = ui.painter_at(grid);
-        let rows = self.rows(song, events, opts.sounding);
+        let rows = self.rows(song, opts.sounding);
         let sig = (song.time_sig, self.snap.size);
         paint_grid(&grid_painter, grid, &g, &rows, color, sig, cx);
         let view = g.tick(grid.left())..g.tick(grid.right());
@@ -787,7 +781,7 @@ impl PianoRoll {
             (events, &self.selected),
             &ghosts,
             past,
-            (color, opts.key_names.then_some(opts.middle_c_is_c4)),
+            opts.key_names.then_some(opts.middle_c_is_c4),
             cx,
         );
         // The playhead line's slot: over the notes, under their handles, the marquee and the floating row.
@@ -833,7 +827,6 @@ impl PianoRoll {
             &g,
             (opts.middle_c_is_c4, opts.key_names),
             project_scale(song),
-            color,
             cx,
         );
         if let Some(lane) = lane {
@@ -1040,35 +1033,27 @@ impl PianoRoll {
         }
     }
 
-    /// What the grid's key rows show ([`Rows`]): light where the key is in the project scale (Chromatic reads as C
-    /// major) and in an instrument's key range on the channel (none without an instrument; a plugin instrument plays
-    /// every key); lit where a note is selected, the roll sounds the key (a key-column touch, a new note's gate, a dragged key) or it is in
+    /// What the grid's key rows show ([`Rows`]): light where the key is in the project scale and in an instrument's
+    /// key range. Rows light up while a key sounds from touch, note entry, dragging, or appears in
     /// `sounding` (the keyboard, typed notes, MIDI and the engine's keys on the channel, [`RollOptions::sounding`]).
-    fn rows(&self, song: &Song, events: &[Event], sounding: u128) -> Rows {
+    fn rows(&self, song: &Song, sounding: u128) -> Rows {
         let (root, mask) = project_scale(song);
-        let (from, mask) = if mask == SCALE_MASKS[CHROMATIC] {
-            (0, SCALE_MASKS[0])
-        } else {
-            (root, mask)
-        };
         let modules = song.channels.get(self.channel).map(|c| &c.rack.modules);
         let ranges: Vec<(i8, i8)> = (modules.into_iter().flatten())
             .filter_map(crate::ui::rack::key_range)
             .collect();
         let light = std::array::from_fn(|k| {
             let key = k as u8;
-            in_scale(key, from, mask) && ranges.iter().any(|r| (r.0..=r.1).contains(&(key as i8)))
+            in_scale(key, root, mask) && ranges.iter().any(|r| (r.0..=r.1).contains(&(key as i8)))
         });
         let mut lit = [false; 128];
-        let selected = (events.iter().zip(&self.selected)).filter(|(_, s)| **s);
         let drag = match &self.gesture {
             Gesture::Edit(edit) => edit.sound,
             _ => None,
         };
         let own = [self.gate.map(|g| g.0), drag];
-        let keys = selected.filter_map(|(e, _)| note(e).map(|n| n.2));
         let column = column_keys(&self.keys_down);
-        for key in keys.chain(own.into_iter().flatten()).chain(column) {
+        for key in own.into_iter().flatten().chain(column) {
             if let Some(row) = lit.get_mut(usize::from(key)) {
                 *row = true;
             }
@@ -1823,10 +1808,9 @@ impl PianoRoll {
         }
     }
 
-    /// The selection box pulsing over the selected notes, a marquee's catch too, and its handles (module docs).
+    /// Paint the handles independently so the selection never tints the grid or unselected notes.
     fn paint_selection(&mut self, painter: &egui::Painter, g: &Geom, events: &[Event], cx: &UiCtx) {
         let sbox = sel_box(g, events, &self.selected);
-        clips::paint_pulse(painter, cx, sbox, 0.0, &mut self.pulse);
         let now = painter.ctx().input(|i| i.time);
         let held = match &self.gesture {
             Gesture::Edit(e) if e.part != Part::Body => Some((e.part, e.since)),
@@ -1972,7 +1956,14 @@ impl PianoRoll {
             }
         }
         let bpb = song.time_sig.bar_beats();
-        paint_marks(&painter, values, g, (song.time_sig, self.snap.size), cx);
+        paint_marks(
+            &painter,
+            values,
+            g,
+            (song.time_sig, self.snap.size),
+            cx,
+            Some(colors.background.to_color32()),
+        );
         let loop_ticks = self
             .clip(song)
             .map_or(BEAT * f64::from(bpb), |c| c.loop_len_beats * BEAT);
@@ -2739,27 +2730,21 @@ fn slice_items() -> Vec<PopupItem<MoreOp>> {
     heads.into_iter().chain(sizes).chain(parts).collect()
 }
 
-/// `a` moved `t` of the way toward `b`.
-fn mix(a: Rgba, b: Rgba, t: f32) -> Color32 {
-    let ch = |x: f32, y: f32| x + (y - x) * t;
-    Rgba::rgb(ch(a.r, b.r), ch(a.g, b.g), ch(a.b, b.b)).to_color32()
-}
+// The piano roll has its own palette. Playlist miniatures keep their channel colours.
+const GRID: Color32 = Color32::from_rgb(0x42, 0x54, 0x60);
+const GRID_LINE: Color32 = Color32::from_rgb(0x39, 0x4b, 0x57);
+const BEAT_LINE: Color32 = Color32::from_rgb(0x2d, 0x3f, 0x4b);
+const BAR_LINE: Color32 = Color32::from_rgb(0x18, 0x2a, 0x36);
+const KEY_INK: Color32 = Color32::from_rgb(0x62, 0x6e, 0x76);
 
-/// What the grid's key rows show (grid background steps 2, 4 and 6).
+/// Pitch rows in the current scale and instrument range, sounding keys, and the project root.
 pub(crate) struct Rows {
-    /// Step 2: `moduleFill`, the key being in the project scale (Chromatic reads as C major) and in the key range of an
-    /// instrument on the roll's channel.
     pub light: [bool; 128],
-    /// Step 4: the channel colour α 0.1, the key sounding on the channel or holding a selected note.
     pub lit: [bool; 128],
-    /// Step 6: the project key's pitch class, whose rows get the 2 px root line.
     pub root: u8,
 }
 
-/// Grid background steps 1–6: `controlFill` over the 128 key rows (from beat 0 when scrolled before it), the light
-/// rows, every row's 1 px `background` α 0.3 top and bottom lines, the lit rows, the shared adaptive beat marks
-/// ([`marks`](crate::ui::drum_grid::edit::marks): `background`, 4 px bar, 2 px beat, 1 px finer, at least 0.6 U apart, w px from ⌊w/2⌋ px left of the
-/// mark) and the root rows' 2 px `background` line at trunc(row bottom) − 2 px. Steps 7–9 are [`paint_notes`]'.
+/// A uniform chromatic grid with subtle shading outside the playable range or chosen scale.
 fn paint_grid(
     painter: &egui::Painter,
     grid: Rect,
@@ -2769,83 +2754,94 @@ fn paint_grid(
     sig: (TimeSig, GridSize),
     cx: &UiCtx,
 ) {
-    let (c, m) = (&cx.theme.colors, cx.m);
-    let bg = c.background.to_color32();
+    let m = cx.m;
     let px = 1.0 / m.ppp();
-    let keys = Rangef::new(g.y(TOP_KEY), g.y(0) + g.row_h);
-    let xs = Rangef::new(g.x(0.0).max(grid.left()), grid.right());
-    if xs.min >= xs.max {
-        return;
-    }
-    let area = Rect::from_x_y_ranges(xs, keys).intersect(grid);
-    painter.rect_filled(area, 0.0, c.control_fill.to_color32());
-    let shown = (g.key(grid.bottom()).unwrap_or(0)..=g.key(grid.top()).unwrap_or(TOP_KEY)).rev();
-    let row = |key: u8| Rect::from_x_y_ranges(xs, g.y(key)..=g.y(key) + g.row_h);
-    let light = c.module_fill.to_color32();
-    for key in shown.clone().filter(|&k| rows.light[usize::from(k)]) {
-        painter.rect_filled(row(key), 0.0, light);
-    }
-    let line = bg.gamma_multiply(0.3);
-    for key in shown.clone() {
-        let r = row(key);
-        painter.rect_filled(r.with_max_y(r.top() + px), 0.0, line);
-        painter.rect_filled(r.with_min_y(r.bottom() - px), 0.0, line);
-    }
+    painter.rect_filled(grid, 0.0, GRID);
     let lit = color.to_color32().gamma_multiply(LIT_ALPHA);
-    for key in shown.clone().filter(|&k| rows.lit[usize::from(k)]) {
-        painter.rect_filled(row(key), 0.0, lit);
+    let has_range = rows.light.contains(&true);
+    for key in g.key(grid.bottom()).unwrap_or(0)..=g.key(grid.top()).unwrap_or(TOP_KEY) {
+        let y = m.round_px(g.y(key) + g.row_h);
+        let row = Rect::from_x_y_ranges(grid.x_range(), m.round_px(g.y(key))..=y);
+        if has_range && !rows.light[usize::from(key)] {
+            painter.rect_filled(row, 0.0, Color32::from_black_alpha(19));
+        }
+        if rows.lit[usize::from(key)] {
+            painter.rect_filled(row, 0.0, lit);
+        }
+        let line = if key % 12 == rows.root {
+            BEAT_LINE
+        } else {
+            GRID_LINE
+        };
+        painter.rect_filled(row.with_min_y(y - px), 0.0, line);
     }
-    paint_marks(painter, area.with_min_x(grid.left()), g, sig, cx);
-    for key in shown.filter(|&k| k % 12 == rows.root) {
-        let y = m.floor_px(row(key).bottom()) - 2.0 * px;
-        painter.rect_filled(
-            Rect::from_x_y_ranges(grid.x_range(), y..=y + 2.0 * px),
-            0.0,
-            bg,
-        );
-    }
+    paint_marks(painter, grid, g, sig, cx, None);
 }
 
-/// The shared adaptive beat marks over `area`'s height between its left and right edges, ticks as `g` maps them
-/// ([`marks`](crate::ui::drum_grid::edit::marks): `background`, 4 px bar, 2 px beat, 1 px finer, at least 0.6 U apart, w px from ⌊w/2⌋ px left of the
-/// mark), or a fixed grid size's lines ([`grid_lines`], #53): the grid's (step 5) and the graph lane's.
+/// Both lanes use the same ticks. The graph uses its theme and full mark widths. The roll
+/// distinguishes subdivisions, beats and bars with increasingly dark hairlines.
 fn paint_marks(
     painter: &egui::Painter,
     area: Rect,
     g: &Geom,
     (sig, size): (TimeSig, GridSize),
     cx: &UiCtx,
+    graph_ink: Option<Color32>,
 ) {
-    let (m, bg) = (cx.m, cx.theme.colors.background.to_color32());
+    let m = cx.m;
     let px = 1.0 / m.ppp();
     let (t0, t1) = (g.tick(area.left()), g.tick(area.right()));
     for (tick, w) in grid_lines(t0, t1, g.beat_w, m.u(1.0), sig, MARK_GAP, size) {
-        let x = m.round_px(g.x(tick)) - (w / 2.0).floor() * px;
-        vline_px(painter, x, area.y_range(), w, bg, m);
+        let x = m.round_px(g.x(tick));
+        if let Some(ink) = graph_ink {
+            vline_px(
+                painter,
+                x - (w / 2.0).floor() * px,
+                area.y_range(),
+                w,
+                ink,
+                m,
+            );
+        } else {
+            let ink = match w {
+                4.0 => BAR_LINE,
+                2.0 => BEAT_LINE,
+                _ => GRID_LINE,
+            };
+            vline_px(painter, x, area.y_range(), 1.0, ink, m);
+        }
     }
 }
 
-/// Grid background steps 7–9: the ghost notes, black α 0.15 `past` the clip's loop end, then the notes in `color`, and
-/// with `names` (the octave numbering, `middle_c_is_c4`: Settings `Show key names` is on) their key names (#154): the
-/// key column's label font, in `background`, 0.08 U in from the note's left (after a slide's ▶), only on a note wide
-/// enough for it and that gap on both sides.
+/// Gradient endpoints and matching label ink for editable notes.
+const MINT: [Color32; 3] = [
+    Color32::from_rgb(0xd3, 0xff, 0xdc),
+    Color32::from_rgb(0xbc, 0xf4, 0xc9),
+    Color32::from_rgb(0x66, 0x8a, 0x70),
+];
+const RED: [Color32; 3] = [
+    Color32::from_rgb(0xff, 0xb0, 0xb0),
+    Color32::from_rgb(0xfc, 0x9b, 0x9c),
+    Color32::from_rgb(0x92, 0x52, 0x52),
+];
+
+/// Ghost notes and the loop-end shade sit behind all editable notes.
 fn paint_notes(
     painter: &egui::Painter,
     g: &Geom,
     (events, selected): (&[Event], &[bool]),
     ghosts: &[Ghost],
     past: Option<Rect>,
-    (color, names): (Rgba, Option<bool>),
+    names: Option<bool>,
     cx: &UiCtx,
 ) {
     let (theme, m) = (cx.theme, cx.m);
     let px = 1.0 / m.ppp();
-    // Flat cells with a 1-px gap right and below, so neighbours stay apart.
+    // Leave a pixel between neighbours, keeping even subpixel notes visible.
     let cell = |r: Rect| {
-        Rect::from_min_max(
-            r.min,
-            pos2((r.right() - px).max(r.left() + px), r.bottom() - px),
-        )
+        let min = pos2(m.round_px(r.left()), m.round_px(r.top()));
+        let max = pos2(m.round_px(r.right()) - px, m.round_px(r.bottom()) - px);
+        Rect::from_min_max(min, max.max(min + Vec2::splat(px)))
     };
     for ghost in ghosts {
         let ghost_color = channel_color(ghost.hue, theme).to_color32();
@@ -2858,35 +2854,52 @@ fn paint_notes(
     if let Some(past) = past {
         painter.rect_filled(past, 0.0, Color32::from_black_alpha(PAST_END_LANE_ALPHA));
     }
-    let (normal, pale) = (
-        color.to_color32(),
-        mix(color, theme.colors.text, graph_lane::SELECTED_TINT),
-    );
-    let ink = theme.colors.background.to_color32();
     let font = names.and(label_font(g, m));
     for (i, e) in events.iter().enumerate() {
         if let Some(r) = g.note_rect(e) {
-            let fill = if selected.get(i) == Some(&true) {
-                pale
-            } else {
-                normal
-            };
             let r = cell(r);
-            painter.rect_filled(r, 0.0, fill);
+            if !painter.clip_rect().intersects(r) {
+                continue;
+            }
+            let [top, bottom, ink] = if selected.get(i) == Some(&true) {
+                RED
+            } else {
+                MINT
+            };
+            crate::ui::buttons::gradient(painter, r, top, bottom);
+            if r.width() > 3.0 * px && r.height() > 3.0 * px {
+                painter.rect_stroke(
+                    r,
+                    1.0,
+                    (px, Color32::from_black_alpha(53)),
+                    egui::StrokeKind::Outside,
+                );
+                painter.rect_filled(
+                    r.with_max_y(r.top() + px),
+                    0.0,
+                    Color32::from_white_alpha(40),
+                );
+                painter.rect_filled(
+                    r.with_min_y(r.bottom() - px),
+                    0.0,
+                    Color32::from_black_alpha(58),
+                );
+            }
             let &Event::Note { key, slide, .. } = e else {
                 continue;
             };
             if slide {
                 paint_slide(painter, r, ink, m);
             }
-            if let (Some(c4), Some(font)) = (names, &font)
-                && painter.clip_rect().intersects(r)
-            {
+            if let (Some(c4), Some(font)) = (names, &font) {
                 let gap = m.u(LABEL_GAP);
                 let left = gap + if slide { SLIDE_ARROW * r.height() } else { 0.0 };
                 let text = painter.layout_no_wrap(key_name(key, true, c4), font.clone(), ink);
                 if left + text.size().x + gap <= r.width() {
-                    let at = pos2(r.left() + left, r.center().y - text.size().y / 2.0);
+                    let at = pos2(
+                        r.left() + left,
+                        m.floor_px(r.center().y - text.size().y / 2.0),
+                    );
                     painter.galley(at, text, ink);
                 }
             }
@@ -2943,63 +2956,109 @@ fn paint_slide(painter: &egui::Painter, r: Rect, ink: Color32, m: &crate::metric
     clip.add(egui::Shape::convex_polygon(arrow, ink, egui::Stroke::NONE));
 }
 
-/// The key column, vertical, keyed as the keyboard is (#77). A full-width row per
-/// key in `whiteKey` or `blackKey` while the key is in the project scale `(root, mask)` (every key under Chromatic),
-/// else in `whiteKeyDisabled` or `blackKeyDisabled`, and a 1 px `background` α 0.3 line where two white keys meet
-/// (under each C and F). Each C has a channel-colour bar down its left edge (the root marker colour) and its octave
-/// label in `blackKeyDisabled` (as a root white key's label), left-aligned after the bar and centred on the row. With
-/// `key_names` every other in-scale key's name (no octave) sits there too, but no black key's under Chromatic, in the
-/// C labels' `blackKeyDisabled` (the keyboard's `whiteKeyDisabled` on a white key read too faint at row size, #77).
+/// A left-to-right gradient, used for the key bed and the raised black keys.
+fn key_gradient(painter: &egui::Painter, r: Rect, left: Color32, right: Color32) {
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(r.left_top(), left);
+    mesh.colored_vertex(r.right_top(), right);
+    mesh.colored_vertex(r.right_bottom(), right);
+    mesh.colored_vertex(r.left_bottom(), left);
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    painter.add(mesh);
+}
+
+/// A continuous ivory bed, shaded C keys and shorter black keys. Each full row remains playable.
 fn paint_keys(
     painter: &egui::Painter,
     keys: Rect,
     g: &Geom,
     (middle_c_is_c4, key_names): (bool, bool),
     (root, mask): (u8, u16),
-    color: Rgba,
     cx: &UiCtx,
 ) {
-    let (c, m) = (&cx.theme.colors, cx.m);
-    painter.rect_filled(keys, 0.0, c.background.to_color32());
+    let m = cx.m;
     let px = 1.0 / m.ppp();
-    let row = |key: u8| Rect::from_x_y_ranges(keys.x_range(), g.y(key)..=g.y(key) + g.row_h);
-    let black = |key: u8| matches!(key % 12, 1 | 3 | 6 | 8 | 10);
-    let line = c.background.to_color32().gamma_multiply(0.3);
+    let row = |key: u8| {
+        Rect::from_x_y_ranges(
+            keys.x_range(),
+            m.round_px(g.y(key))..=m.round_px(g.y(key) + g.row_h),
+        )
+    };
     let rows = g.key(keys.bottom()).unwrap_or(0)..=g.key(keys.top()).unwrap_or(TOP_KEY);
-    for key in rows.clone() {
-        let fill = match (black(key), in_scale(key, root, mask)) {
-            (false, true) => c.white_key,
-            (false, false) => c.white_key_disabled,
-            (true, true) => c.black_key,
-            (true, false) => c.black_key_disabled,
-        };
+    let ivory = keys.with_max_x(m.round_px(keys.left() + 0.72 * keys.width()));
+    painter.rect_filled(keys, 0.0, Color32::WHITE);
+    key_gradient(
+        painter,
+        ivory,
+        Color32::from_rgb(0xd9, 0xde, 0xe7),
+        Color32::WHITE,
+    );
+    // C extends half a sharp row under C#, even when C itself is just below the viewport.
+    for key in (rows.start().saturating_sub(1)..=*rows.end()).filter(|k| k % 12 == 0) {
         let r = row(key);
-        painter.rect_filled(r, 0.0, fill.to_color32());
-        if matches!(key % 12, 0 | 5) {
-            painter.rect_filled(r.with_min_y(r.bottom() - px), 0.0, line);
-        }
+        key_gradient(
+            painter,
+            r.with_min_y(m.round_px(r.top() - 0.5 * g.row_h)),
+            Color32::from_rgb(0xb6, 0xbb, 0xc3),
+            Color32::from_rgb(0xea, 0xef, 0xf7),
+        );
     }
-    let bar = (m.u_px() * ROOT_BAR).ceil() * px;
     let font = label_font(g, m);
     let chromatic = mask == SCALE_MASKS[CHROMATIC];
+    let black_end = m.round_px(keys.left() + 0.625 * keys.width());
     for key in rows {
         let r = row(key);
-        let text = if key % 12 == 0 {
-            painter.rect_filled(r.with_max_x(r.left() + bar), 0.0, color.to_color32());
-            octave_label(key, middle_c_is_c4)
-        } else if key_names && in_scale(key, root, mask) && !(black(key) && chromatic) {
-            key_name(key, false, middle_c_is_c4)
-        } else {
-            continue;
-        };
-        if let Some(font) = &font {
-            painter.text(
-                pos2(r.left() + bar + m.u(LABEL_GAP), r.center().y),
-                Align2::LEFT_CENTER,
-                text,
-                font.clone(),
-                c.black_key_disabled.to_color32(),
+        let black = is_black(key);
+        if black {
+            let r = r.with_max_x(black_end);
+            key_gradient(
+                painter,
+                r,
+                Color32::from_rgb(0x3e, 0x40, 0x44),
+                Color32::from_rgb(0x5f, 0x61, 0x65),
             );
+            let edge = r.right() - m.round_px(0.1 * r.width());
+            painter.rect_filled(
+                r.with_min_x(edge).with_max_x(edge + px),
+                0.0,
+                Color32::from_white_alpha(38),
+            );
+            painter.rect_filled(
+                r.with_max_y(r.top() + px),
+                0.0,
+                Color32::from_white_alpha(32),
+            );
+        }
+        let enabled = in_scale(key, root, mask);
+        if !enabled {
+            painter.rect_filled(r, 0.0, Color32::from_black_alpha(56));
+        }
+        if let Some(font) = &font
+            && (key % 12 == 0 || (key_names && enabled && !(black && chromatic)))
+        {
+            let mut font = font.clone();
+            let (pos, align, ink) = if black {
+                // Scale names such as F#5 won't fit in the ivory margin when zoomed in.
+                font.size = font.size.min(m.font_id_pt(8.0).size);
+                (
+                    r.with_max_x(black_end).center(),
+                    Align2::CENTER_CENTER,
+                    Color32::WHITE,
+                )
+            } else {
+                (
+                    pos2(r.right() - m.u(LABEL_GAP), r.center().y),
+                    Align2::RIGHT_CENTER,
+                    KEY_INK,
+                )
+            };
+            let label = if key % 12 == 0 {
+                octave_label(key, middle_c_is_c4)
+            } else {
+                key_name(key, true, middle_c_is_c4)
+            };
+            painter.text(pos, align, label, font, ink);
         }
     }
 }

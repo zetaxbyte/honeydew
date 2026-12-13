@@ -2958,7 +2958,7 @@ mod tests {
         Settings {
             midi_device: "Keys 49".into(),
             theme: 4,
-            key_names: true,
+            key_names: false,
             hardware_meters: false,
             metronome_level: 0.9,
             ..Settings::default()
@@ -3209,7 +3209,7 @@ mod tests {
         rig.frame(vec![]);
         let rect = rig.rect_of(last);
         assert!(rect.bottom() <= 540.0 && rect.top() >= 0.0, "{rect:?}");
-        rig.settings.key_names = true;
+        rig.settings.key_names = false;
         rig.click(rect.center());
         let yes = rig.rect_of(popup_id().with(YES)).center();
         rig.click(yes);

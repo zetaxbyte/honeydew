@@ -1360,7 +1360,7 @@ mod component {
         use crate::ui::timeline::testing::line_x;
         let position = |f: &dyn Fn(&egui::Shape) -> bool| rig.shapes.iter().position(f);
         let note = position(
-            &|s| matches!(s, egui::Shape::Rect(r) if r.rect.contains(at(64.0, 70)) && r.fill != text),
+            &|s| matches!(s, egui::Shape::Mesh(mesh) if mesh.calc_bounds().contains(at(64.0, 70))),
         );
         let line = position(
             &|s| matches!(s, egui::Shape::Rect(r) if r.fill == text && r.rect.top() >= TOP && r.rect.width() < U && line_x(r.rect, 1.0) == x),
@@ -2374,14 +2374,25 @@ mod component {
         rig.frame(vec![]);
     }
 
+    fn gradient_at(rig: &Rig, bounds: Rect) -> [egui::Color32; 4] {
+        rig.shapes
+            .iter()
+            .find_map(|s| match s {
+                egui::Shape::Mesh(mesh) if mesh.calc_bounds() == bounds => {
+                    Some(std::array::from_fn(|i| mesh.vertices[i].color))
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing gradient at {bounds:?}"))
+    }
+
     #[test]
-    fn a_black_keys_row_spans_the_whole_key_column_and_plays_its_key_there() {
+    fn shorter_black_keys_keep_the_full_width_touch_target() {
         let mut rig = Rig::new(vec![]);
-        let black = theme_by_id(0).colors.black_key.to_color32();
-        // A#5 (70): the third row, the column's full 1.5 U.
-        let row = Rect::from_x_y_ranges(0.0..=48.0, TOP + 32.0..=TOP + 48.0);
-        assert!(shows(&rig, row, black), "{:?}", rig.visible);
-        // Its right end plays it.
+        // A#5 is the third row, with a raised key over the left 5/8 of the column.
+        let row = Rect::from_x_y_ranges(0.0..=30.0, TOP + 32.0..=TOP + 48.0);
+        let [left, right, ..] = gradient_at(&rig, row);
+        assert!(left.r() < right.r() && right.r() < 100);
         let p = pos2(46.0, at(0.0, 70).y);
         rig.frame(vec![In::PointerMoved(p)]);
         rig.button(p, PointerButton::Primary, true);
@@ -2390,93 +2401,66 @@ mod component {
     }
 
     #[test]
-    fn two_white_keys_meet_on_a_1_px_background_line_at_a_third_and_no_gap() {
+    fn c_keys_are_shaded_under_half_of_c_sharp_and_labelled_on_the_right() {
         let rig = Rig::new(vec![]);
-        let c = theme_by_id(0).colors;
-        // Under C6, over B5.
-        let line = Rect::from_x_y_ranges(0.0..=48.0, TOP + 15.0..=TOP + 16.0);
-        let faint = c.background.to_color32().gamma_multiply(0.3);
-        assert!(shows(&rig, line, faint), "{:?}", rig.visible);
-        // The line lies on C6's full row.
-        let c6 = Rect::from_x_y_ranges(0.0..=48.0, TOP..=TOP + 16.0);
-        assert!(shows(&rig, c6, c.white_key.to_color32()));
-    }
-
-    #[test]
-    fn a_c_row_has_a_channel_colour_bar_down_its_left_edge() {
-        let rig = Rig::new(vec![]);
-        let theme = theme_by_id(0);
-        let ink = crate::theme::channel_color(rig.song.channels[1].hue, &theme).to_color32();
-        // ceil(0.1 U) = 4 px wide, the row's full height: C6 (the top row) and C5, 12 rows down.
         for top in [TOP, TOP + 12.0 * 16.0] {
-            let bar = Rect::from_x_y_ranges(0.0..=4.0, top..=top + 16.0);
-            assert!(shows(&rig, bar, ink), "{top}: {:?}", rig.visible);
+            let key = Rect::from_x_y_ranges(0.0..=48.0, top - 8.0..=top + 16.0);
+            let [left, right, ..] = gradient_at(&rig, key);
+            assert!(left.r() > 160 && left.r() < right.r() && right.r() < 255);
         }
+        let labels = key_labels(&rig);
+        let (_, color, rect, size) = labels.iter().find(|l| l.0 == "C6").unwrap();
+        assert_eq!(*color, crate::ui::piano_roll::KEY_INK);
+        assert!((rect.right() - (48.0 - 0.05 * U)).abs() < 0.51, "{rect:?}");
+        assert!((rect.center().y - (TOP + 8.0)).abs() <= 0.5, "{rect:?}");
+        assert_eq!(*size, 15.0);
     }
 
     #[test]
-    fn notes_follow_channel_hue_changes_including_the_selected_note() {
-        let mut rig = Rig::new(vec![n(128, 64.0, 70), n(256, 64.0, 66)]);
-        rig.roll.selected = vec![false, true];
-        let theme = theme_by_id(0);
+    fn note_colours_follow_the_selection_independently_of_channel_hue() {
+        use crate::ui::piano_roll::{MINT, RED};
+        let mut rig = Rig::new(vec![n(128, 128.0, 70), n(256, 128.0, 66)]);
         let events = rig.events().to_vec();
-        let mut previous = None;
+        rig.opts.key_names = true;
+        assert!(MINT[0].g() > MINT[0].r() && RED[0].r() > RED[0].g());
         for hue in [0.05, 0.55] {
             rig.song.channels[1].hue = hue;
-            rig.frame(vec![]);
-            let color = crate::theme::channel_color(hue, &theme);
-            let normal = color.to_color32();
-            let selected = crate::ui::piano_roll::mix(
-                color,
-                theme.colors.text,
-                crate::ui::graph_lane::SELECTED_TINT,
-            );
-            let g = rig.roll.geom(GRID.min, U);
-            for (event, fill) in rig.events().iter().zip([normal, selected]) {
-                let rect = g.note_rect(event).unwrap();
-                let cell = Rect::from_min_max(rect.min, rect.max - vec2(1.0, 1.0));
-                assert!(shows(&rig, cell, fill), "hue {hue}: {:?}", rig.visible);
+            for selected in [[false, true], [true, true], [false, false]] {
+                rig.roll.selected = selected.to_vec();
+                rig.frame(vec![]);
+                let g = rig.roll.geom(GRID.min, U);
+                for ((event, picked), label) in
+                    rig.events().iter().zip(selected).zip(["A#5", "F#5"])
+                {
+                    let [top, bottom, ink] = if picked { RED } else { MINT };
+                    let rect = g.note_rect(event).unwrap();
+                    let cell = Rect::from_min_max(rect.min, rect.max - vec2(1.0, 1.0));
+                    assert_eq!(gradient_at(&rig, cell), [top, top, bottom, bottom]);
+                    let text = rig
+                        .shapes
+                        .iter()
+                        .find_map(|s| match s {
+                            egui::Shape::Text(t) if t.galley.text() == label => Some(t),
+                            _ => None,
+                        })
+                        .expect("pitch on a full-beat note");
+                    assert_eq!(text.fallback_color, ink);
+                    assert!(cell.contains(text.pos + text.galley.size() / 2.0));
+                }
+                assert_eq!(rig.roll.selected, selected);
             }
-            assert_eq!(rig.roll.selected, [false, true]);
-            if let Some(previous) = previous {
-                assert_ne!((normal, selected), previous);
-            }
-            previous = Some((normal, selected));
         }
         assert_eq!(rig.events(), events);
     }
 
     #[test]
-    fn a_c_label_starts_just_right_of_the_bar_centred_on_its_row_in_black_key_disabled() {
-        let rig = Rig::new(vec![]);
-        let grey = theme_by_id(0).colors.black_key_disabled.to_color32();
-        let labels = key_labels(&rig);
-        let (_, color, rect, size) = (labels.iter())
-            .find(|l| l.0 == "C6")
-            .unwrap_or_else(|| panic!("{labels:?}"));
-        assert_eq!(*color, grey);
-        // 0.08 U after the 4 px bar; centred on the row's middle.
-        assert!((rect.left() - (4.0 + 0.08 * 32.0)).abs() < 1e-3, "{rect:?}");
-        assert!((rect.center().y - (TOP + 8.0)).abs() <= 0.5, "{rect:?}");
-        // 0.95 × the 16 px row = 7.6 pt: floor(32 · 7.6 / 16) = 15 px.
-        assert_eq!(*size, 15.0);
-    }
-
-    #[test]
-    fn the_label_grows_with_the_rows_up_to_12_pt_and_short_rows_keep_the_bar_without_it() {
+    fn the_label_grows_with_the_rows_up_to_12_pt_and_hides_on_short_rows() {
         let mut rig = Rig::new(vec![]);
-        let theme = theme_by_id(0);
-        let ink = crate::theme::channel_color(rig.song.channels[1].hue, &theme).to_color32();
         let size = |rig: &Rig| key_labels(rig).iter().find(|l| l.0 == "C6").map(|l| l.3);
-        // 2 U rows: 0.95 × 64 px is over 12 pt (24 px).
         rows_at(&mut rig, 2.0);
         assert_eq!(size(&rig), Some(24.0));
-        // 0.375 U rows: 0.95 × 12 px is under 6 pt (12 px): no label, the bar stays.
         rows_at(&mut rig, 0.375);
         assert!(key_labels(&rig).is_empty(), "{:?}", key_labels(&rig));
-        let bar = Rect::from_x_y_ranges(0.0..=4.0, TOP..=TOP + 12.0);
-        assert!(shows(&rig, bar, ink), "{:?}", rig.visible);
-        // 0.4375 U rows (14 px): 0.95 × 14 = 13.3 px, 6.65 pt.
         rows_at(&mut rig, 0.4375);
         assert_eq!(size(&rig), Some(13.0));
     }
@@ -3285,30 +3269,36 @@ mod component {
         assert_eq!(rows(&rig), five);
         assert!(rig.all.is_empty());
         // The key column under Chromatic: every key in range. F5's row (65), 7 rows under C6.
-        let c = theme_by_id(0).colors;
+        let disabled = egui::Color32::from_black_alpha(56);
         let row = |key: u8| {
             let top = TOP + f32::from(72 - key) * 16.0;
             Rect::from_x_y_ranges(0.0..=48.0, top..=top + 16.0)
         };
-        assert!(shows(&rig, row(65), c.white_key.to_color32()));
+        assert!(!shows(&rig, row(65), disabled));
         rig.tap(rig.text(&five[0]).unwrap());
         assert_eq!(key_lock(&rig), (2, super::stored("Major")));
         assert_eq!(rig.all, [DONE]);
         rig.frame(vec![]);
         assert!(rows(&rig).is_empty(), "the dialog stayed open");
         // The picked scale shows on the keys as on the keyboard (#77): F is out of D major, F# in.
-        assert!(shows(&rig, row(65), c.white_key_disabled.to_color32()));
-        assert!(shows(&rig, row(66), c.black_key.to_color32()));
+        assert!(shows(&rig, row(65), disabled));
+        assert!(!shows(&rig, row(66), disabled));
         // With key names on, the scale's keys are named, black ones too; C rows keep their octave label.
         rig.opts.key_names = true;
         rig.frame(vec![]);
         let mut labels = key_labels(&rig);
+        for (name, ink, rect, _) in &labels {
+            if name.contains('#') {
+                assert_eq!(*ink, egui::Color32::WHITE);
+                assert!((rect.center().x - 15.0).abs() <= 0.5);
+            }
+        }
         labels.sort_by(|a, b| a.2.top().total_cmp(&b.2.top()));
         let names: Vec<&str> = labels.iter().map(|l| l.0.as_str()).collect();
         assert_eq!(
             names,
             [
-                "C6", "B", "A", "G", "F#", "E", "D", "C#", "C5", "B", "A", "G", "F#"
+                "C6", "B5", "A5", "G5", "F#5", "E5", "D5", "C#5", "C5", "B4", "A4", "G4", "F#4"
             ]
         );
     }
@@ -4380,121 +4370,84 @@ mod grid {
     }
 
     #[test]
-    fn the_beat_marks_are_the_shared_adaptive_ones_4_px_bars_2_px_beats_1_px_halves_at_ppp_1_and_2()
-    {
-        let bg = theme_by_id(0).colors.background.to_color32();
+    fn the_roll_uses_darker_hairlines_at_beats_bars_and_octaves() {
+        use crate::ui::piano_roll::{BAR_LINE, BEAT_LINE, GRID, GRID_LINE};
         for ppp in [1.0, 2.0] {
-            let (rects, grid, u, _) = background(ppp);
+            let (rects, grid, u, g) = background(ppp);
             let px = 1.0 / ppp;
-            // The vertical `background` lines down the whole grid: (left, width in px).
-            let marks: Vec<(f32, f32)> = (rects.iter())
-                .filter(|(r, fill)| *fill == bg && r.y_range() == grid.y_range())
-                .map(|(r, _)| (r.left(), r.width() * ppp))
+            assert_eq!(rects[0], (grid, GRID));
+            let marks: Vec<_> = rects
+                .iter()
+                .filter(|(r, _)| r.y_range() == grid.y_range() && r.width() == px)
+                .map(|(r, ink)| (r.left(), *ink))
                 .collect();
-            // At 2 U a beat the finest level 0.6 U apart is the half beat (1 U); a bar is 4 beats.
-            let want: Vec<(f32, f32)> = (0..)
+            let want: Vec<_> = (0..)
                 .map(|i| (i, grid.left() + i as f32 * u))
                 .take_while(|&(_, x)| x <= grid.right())
                 .map(|(i, x)| {
-                    let w = match i {
-                        _ if i % 8 == 0 => 4.0,
-                        _ if i % 2 == 0 => 2.0,
-                        _ => 1.0,
-                    };
-                    (x - (w / 2.0f32).floor() * px, w)
+                    (
+                        x,
+                        if i % 8 == 0 {
+                            BAR_LINE
+                        } else if i % 2 == 0 {
+                            BEAT_LINE
+                        } else {
+                            GRID_LINE
+                        },
+                    )
                 })
                 .collect();
             assert_eq!(marks, want, "ppp {ppp}");
+            for k in 55..=72 {
+                let y = g.y(k) + g.row_h;
+                let line = Rect::from_x_y_ranges(grid.x_range(), y - px..=y);
+                assert!(rects.contains(&(line, if k % 12 == 0 { BEAT_LINE } else { GRID_LINE })));
+                let row = Rect::from_x_y_ranges(grid.x_range(), g.y(k)..=y);
+                assert_eq!(
+                    rects.contains(&(row, Color32::from_black_alpha(19))),
+                    !rows().light[usize::from(k)]
+                );
+                assert_eq!(
+                    rects.contains(&(row, RED.to_color32().gamma_multiply(0.1))),
+                    k == 64
+                );
+            }
         }
     }
 
     #[test]
-    fn rows_are_control_fill_light_rows_module_fill_each_with_its_lines_lit_and_root_rows_and_no_beat_bands()
-     {
-        let colors = theme_by_id(0).colors;
-        let (control, module, bg) = (
-            colors.control_fill.to_color32(),
-            colors.module_fill.to_color32(),
-            colors.background.to_color32(),
-        );
-        for ppp in [1.0, 2.0] {
-            let (rects, grid, _, g) = background(ppp);
-            let px = 1.0 / ppp;
-            // 1: `controlFill` over the key rows (all of the grid here).
-            assert_eq!(rects[0], (grid, control), "ppp {ppp}");
-            let row = |k: u8| Rect::from_x_y_ranges(grid.x_range(), g.y(k)..=g.y(k) + g.row_h);
-            let shown: Vec<u8> = (0..=127)
-                .filter(|&k| row(k).top() < grid.bottom() && row(k).bottom() > grid.top())
-                .collect();
-            // 2: whole rows, never beat bands.
-            let light: Vec<Rect> = (rects.iter())
-                .filter(|(_, fill)| *fill == module)
-                .map(|(r, _)| *r)
-                .collect();
-            let want: Vec<Rect> = (shown.iter().rev())
-                .filter(|&&k| rows().light[usize::from(k)])
-                .map(|&k| row(k))
-                .collect();
-            assert_eq!(light, want, "ppp {ppp}");
-            // 3: a 1 px `background` α 0.3 line at each row's top and bottom.
-            let line = bg.gamma_multiply(0.3);
-            let lines = rects
-                .iter()
-                .filter(|(r, fill)| *fill == line && r.height() == px);
-            assert_eq!(lines.count(), 2 * shown.len(), "ppp {ppp}");
-            // 4: the lit row, the channel colour α 0.1.
-            let lit = RED.to_color32().gamma_multiply(0.1);
-            let lit: Vec<Rect> = (rects.iter())
-                .filter(|(_, f)| *f == lit)
-                .map(|(r, _)| *r)
-                .collect();
-            assert_eq!(lit, [row(64)], "ppp {ppp}");
-            // 6: C rows, a 2 px `background` line at trunc(row bottom) − 2 px across the grid.
-            let roots: Vec<f32> = (rects.iter())
-                .filter(|(r, fill)| {
-                    *fill == bg && r.height() == 2.0 * px && r.x_range() == grid.x_range()
-                })
-                .map(|(r, _)| r.top())
-                .collect();
-            let want: Vec<f32> = (shown.iter().rev())
-                .filter(|&&k| k % 12 == 0)
-                .map(|&k| ((g.y(k) + g.row_h) * ppp).floor() / ppp - 2.0 * px)
-                .collect();
-            assert_eq!(roots, want, "ppp {ppp}");
-            assert!(!want.is_empty());
-        }
-    }
-
-    #[test]
-    fn ghosts_then_black_0_15_past_the_loop_end_then_the_notes() {
+    fn the_loop_end_shade_precedes_the_note_fill() {
         let past = Rect::from_min_max(pos2(304.0, 48.0), pos2(1170.0, 349.0));
-        let events = [n(0, 128.0, 60)];
-        let (rects, ..) = painted(1.0, &|p, _, g, cx| {
-            paint_notes(p, g, (&events, &[false]), &[], Some(past), (RED, None), cx);
+        let events = [n(512, 128.0, 60)];
+        painted(1.0, &|p, _, g, cx| {
+            paint_notes(p, g, (&events, &[false]), &[], Some(past), None, cx);
+            p.ctx().graphics(|graphics| {
+                let mut shapes = graphics.get(p.layer_id()).unwrap().all_entries();
+                let Shape::Rect(shade) = &shapes.next().unwrap().shape else {
+                    panic!("expected the loop-end shade");
+                };
+                assert_eq!(shade.rect, past);
+                assert_eq!(shade.fill, Color32::from_black_alpha(38));
+                let Shape::Mesh(note) = &shapes.next().unwrap().shape else {
+                    panic!("expected the note gradient");
+                };
+                assert_eq!(note.vertices[0].color, crate::ui::piano_roll::MINT[0]);
+            });
         });
-        assert_eq!(
-            rects.iter().map(|r| r.1).collect::<Vec<_>>(),
-            [Color32::from_black_alpha(38), RED.to_color32()]
-        );
-        assert_eq!(rects[0].0, past);
     }
 
     #[test]
-    fn light_rows_are_the_project_scale_chromatic_as_c_major_inside_the_channels_instrument_ranges()
-    {
+    fn light_rows_are_the_project_scale_inside_the_channels_instrument_ranges() {
         let mut song = Song::default();
         song.add_channel(ChannelKind::Synth(SynthKind::MiniSynth));
         let roll = PianoRoll::for_channel(&song, 1);
         let light = |song: &Song| {
-            let rows = roll.rows(song, &[], 0);
+            let rows = roll.rows(song, 0);
             (0..128).filter(|&k| rows.light[k]).collect::<Vec<usize>>()
         };
-        // Chromatic: the white keys, across the full 0–127 range.
-        let white: Vec<usize> = (0..128)
-            .filter(|k| [0, 2, 4, 5, 7, 9, 11].contains(&(k % 12)))
-            .collect();
-        assert_eq!(light(&song), white);
-        assert_eq!(roll.rows(&song, &[], 0).root, 0);
+        // Chromatic uses a single background on both black and white rows.
+        assert_eq!(light(&song), (0..128).collect::<Vec<usize>>());
+        assert_eq!(roll.rows(&song, 0).root, 0);
         // D minor (natural), its key range 50 … 62.
         song.key_root = 2;
         song.key_scale =
@@ -4502,7 +4455,7 @@ mod grid {
         let file = &mut song.channels[1].rack.modules[0].file;
         (file.key_low, file.key_high) = (50, 62);
         assert_eq!(light(&song), [50, 52, 53, 55, 57, 58, 60, 62]);
-        assert_eq!(roll.rows(&song, &[], 0).root, 2);
+        assert_eq!(roll.rows(&song, 0).root, 2);
         // No instrument on the channel: no light rows.
         song.channels[1].rack.modules.clear();
         assert_eq!(light(&song), Vec::<usize>::new());
@@ -4514,14 +4467,13 @@ mod grid {
         let d_minor = (0..128).filter(|k| [0, 2, 4, 5, 7, 9, 10].contains(&(k % 12)));
         assert_eq!(light(&song), d_minor.collect::<Vec<usize>>());
         song.channels[1].rack.modules.clear();
-        // Lit: a selected note's row, and the keys sounding on the channel (the keyboard, typed, MIDI).
+        // Only sounding keys light their rows. Selection colours just the selected notes.
         let mut roll = roll;
-        let events = [n(0, 128.0, 57)];
         roll.selected = vec![true];
-        let lit = roll.rows(&song, &events, 1 << 40 | 1 << 127).lit;
+        let lit = roll.rows(&song, 1 << 40 | 1 << 127).lit;
         assert_eq!(
             (0..128).filter(|&k| lit[k]).collect::<Vec<usize>>(),
-            [40, 57, 127]
+            [40, 127]
         );
     }
 }

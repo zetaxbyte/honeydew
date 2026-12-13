@@ -1478,6 +1478,8 @@ fn a_held_keyboard_key_lights_its_row_in_the_roll() {
 #[test]
 fn the_rolls_key_labels_follow_the_middle_c_and_key_names_settings() {
     let mut rig = Rig::with_synth();
+    assert!(rig.app.settings.key_names);
+    rig.app.settings.key_names = false;
     rig.edit(1);
     rig.slide_split();
     // The key column, left of the grid and below the ruler: the roll opens on middle C.
@@ -1486,12 +1488,11 @@ fn the_rolls_key_labels_follow_the_middle_c_and_key_names_settings() {
     rig.app.settings.middle_c_is_c4 = true;
     rig.frame(vec![]);
     assert_eq!(rig.texts_in(keys), ["C4"]);
-    // `Show key names on keyboard and piano roll` (#77): the other keys' names too, with no octave, and under
-    // Chromatic none on a black key, as on the keyboard.
+    // All white keys show the octave in the roll. Chromatic leaves the black keys unnamed.
     rig.app.settings.key_names = true;
     rig.frame(vec![]);
     let names = rig.texts_in(keys);
-    for name in ["E", "D", "C4", "B", "A"] {
+    for name in ["E4", "D4", "C4", "B3", "A3"] {
         assert!(names.contains(&name.to_owned()), "{name}: {names:?}");
     }
     assert!(!names.iter().any(|n| n.contains('#')), "{names:?}");
@@ -2165,6 +2166,7 @@ fn a_clips_edit_opens_that_drum_clip_whose_steps_land_in_it() {
 #[test]
 fn the_wheel_scrolls_no_piano_roll_under_the_rack_but_beside_it() {
     let mut rig = Rig::with_synth();
+    rig.app.settings.key_names = false;
     rig.edit(1);
     rig.app.navigate(Nav::Open(Overlay::Rack(1)));
     rig.slide_split();
@@ -2182,20 +2184,17 @@ fn the_wheel_zooms_no_piano_roll_under_the_main_menu() {
     let mut rig = Rig::with_synth();
     rig.edit(1);
     rig.slide_split();
-    // The key column: at the default zoom it shows middle C only; the wheel over it zooms the rows out, and it shows
-    // more Cs: their channel-colour bars, as rows that short have no labels. (Above the graph lane's tab, whose icon
-    // is in the channel colour too.)
+    // The full-width shaded C keys remain visible even when the rows are too short for labels.
+    // At the default zoom only middle C is in view. Zooming out brings more octaves into view.
     let keys = Rect::from_min_max(
         pos2(0.0, EDITOR_TOP + RULER),
         pos2(1.5 * U, PANEL_TOP - 1.25 * U),
     );
-    let ink =
-        crate::theme::channel_color(rig.app.song.channels[1].hue, &rig.app.theme).to_color32();
     let zoom_out = |rig: &mut Rig| {
         rig.wheel(pos2(0.75 * U, 200.0), -800.0);
-        let bar = |r: &egui::epaint::RectShape| r.fill == ink && keys.contains(r.rect.center());
+        let c_key = |r: Rect| r.x_range() == keys.x_range() && keys.contains(r.center());
         (rig.out.shapes.iter())
-            .filter(|s| matches!(&s.shape, Shape::Rect(r) if bar(r)))
+            .filter(|s| matches!(&s.shape, Shape::Mesh(mesh) if c_key(mesh.calc_bounds())))
             .count()
     };
     rig.app

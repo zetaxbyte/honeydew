@@ -1486,9 +1486,7 @@ fn a_held_note_shows_live_in_the_playlist_and_the_open_piano_roll_as_the_take_th
     rig.click(REC);
     rig.click(PLAY);
     rig.press(E4);
-    let ink =
-        crate::theme::channel_color(rig.app.song.channels[2].hue, &crate::theme::theme_by_id(0));
-    // The note as drawn: in the playlist, the 2 px bar on the synth's row (the third); in the roll, its cell.
+    // The playlist draws a 2 px bar on the synth's row. The roll draws a gradient on the note cell.
     let drawn = |rig: &mut Rig, tick| {
         rig.at_tick(tick);
         rig.frame(vec![]);
@@ -1498,9 +1496,15 @@ fn a_held_note_shows_live_in_the_playlist_and_the_open_piano_roll_as_the_take_th
             .read_response(egui::Id::new("piano_roll").with("grid"));
         let grid = grid.expect("the roll").rect;
         let bar = fills_in(rig, row, |r, _| r.height() == 2.0);
-        let cell = fills_in(rig, grid, |r, fill| {
-            fill == ink.to_color32() && r.height() > 10.0
-        });
+        let cell: Vec<_> = rig
+            .out
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Mesh(mesh) if s.clip_rect == grid => Some(mesh.calc_bounds()),
+                _ => None,
+            })
+            .collect();
         (bar, cell)
     };
     let (bar, cell) = drawn(&mut rig, 2 * BEAT);

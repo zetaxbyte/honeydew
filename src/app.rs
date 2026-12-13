@@ -4948,16 +4948,14 @@ mod tests {
         let mut rig = Rig::new();
         let texts = rig.texts();
         assert!(!has(&texts, "C4") && !has(&texts, "C5"), "{texts:?}");
-        // Defaults: middle C (MIDI 60) is C5, no key names.
+        // By default middle C (MIDI 60) is C5 and key names are shown.
         let mut rig = Rig::with_synth();
         let texts = rig.texts();
         assert!(has(&texts, "C4") && has(&texts, "C5"), "{texts:?}");
-        assert!(!has(&texts, "C3") && !has(&texts, "D"));
+        assert!(!has(&texts, "C3") && has(&texts, "D"));
         rig.app.settings.middle_c_is_c4 = true;
         let texts = rig.texts();
         assert!(has(&texts, "C3") && has(&texts, "C4"), "{texts:?}");
-        rig.app.settings.key_names = true;
-        let texts = rig.texts();
         for name in ["C3", "D", "E", "F", "G", "A", "B"] {
             assert!(has(&texts, name), "{name}: {texts:?}");
         }

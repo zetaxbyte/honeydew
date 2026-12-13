@@ -418,7 +418,7 @@ impl Default for Settings {
             animations: true,
             inertia: true,
             ghost_notes: true,
-            key_names: false,
+            key_names: true,
             middle_c_is_c4: false,
             range_labels: true,
             continuous_scroll: false,
@@ -946,13 +946,13 @@ mod tests {
         assert!(
             d.ghost_notes && d.range_labels && d.hardware_meters && d.count_in && d.rec_metronome
         );
-        assert!(d.picker_keys);
+        assert!(d.picker_keys && d.key_names);
         // The latency toggle is ON: it compensates.
         assert!(d.latency_compensation);
         // The other toggles are off.
         assert!(!d.multi_core && d.low_latency == 0 && !d.background_audio);
         assert!(!d.multitrack_recording);
-        assert!(!d.key_names && !d.middle_c_is_c4 && !d.continuous_scroll);
+        assert!(!d.middle_c_is_c4 && !d.continuous_scroll);
         // The platform's sound mode and scale, `Transparent Glass`.
         assert_eq!(d.sound_mode, DEFAULT_SOUND_MODE);
         assert_eq!(d.theme, TRANSPARENT_GLASS_ID);

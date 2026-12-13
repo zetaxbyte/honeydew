@@ -107,7 +107,7 @@ impl KeyboardKey {
     }
 }
 
-fn is_black(midi: u8) -> bool {
+pub(super) fn is_black(midi: u8) -> bool {
     matches!(midi % 12, 1 | 3 | 6 | 8 | 10)
 }
 
@@ -1743,6 +1743,13 @@ mod tests {
             .collect()
     }
 
+    fn roots_only() -> Settings {
+        Settings {
+            key_names: false,
+            ..Settings::default()
+        }
+    }
+
     #[test]
     fn a_root_c_has_a_channel_marker_strip_across_its_bottom_and_a_grey_octave_label_on_it() {
         let colors = theme_by_id(0).colors;
@@ -1750,7 +1757,7 @@ mod tests {
             colors.white_key.to_color32(),
             colors.black_key_disabled.to_color32(),
         );
-        let shapes = drawn(PLAY, &Settings::default(), vec![]);
+        let shapes = drawn(PLAY, &roots_only(), vec![]);
         // U = 32: the strip is ceil(3.2) = 4 px, 536 … 540, across C4 (0 … 64) less the separators.
         for (x, root) in [(2.0, true), (32.0, true), (62.0, true), (96.0, false)] {
             let marker = if root { Color32::WHITE } else { white };
@@ -1778,7 +1785,7 @@ mod tests {
             enabled: false,
             ..PLAY
         };
-        let shapes = drawn(input, &Settings::default(), vec![]);
+        let shapes = drawn(input, &roots_only(), vec![]);
         assert_eq!(top_fill(&shapes, pos2(32.0, 537.0)), Some(white));
         assert!(texts(&shapes).is_empty());
     }
@@ -1791,7 +1798,7 @@ mod tests {
             lock: Some((2, MAJOR)),
             ..PLAY
         };
-        let shapes = drawn(d_major, &Settings::default(), vec![]);
+        let shapes = drawn(d_major, &roots_only(), vec![]);
         let at = |x: f32, y: f32| top_fill(&shapes, pos2(x, y));
         // C (out of D major): `whiteKeyDisabled` over its strip and above it.
         assert_eq!(at(16.0, 420.0), Some(c(colors.white_key_disabled)));
@@ -1930,7 +1937,7 @@ mod tests {
             lock: Some((1, MAJOR)),
             ..PLAY
         };
-        let shapes = drawn(input, &Settings::default(), vec![]);
+        let shapes = drawn(input, &roots_only(), vec![]);
         let first = texts(&shapes).into_iter().next().map(|t| (t.0, t.1));
         let wkd = colors.white_key_disabled.to_color32();
         assert_eq!(first, Some(("C#4".into(), wkd)));

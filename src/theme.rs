@@ -361,7 +361,7 @@ pub fn builtin_themes() -> Vec<Theme> {
             "Transparent Glass",
             [0x21272B, 0x31373B, 0x394046, 0x434C51, 0xC7CEDA, ACCENT],
             None,
-            Some([0.90, 0.63, 0.65, 0.28]),
+            Some([0.90, 0.63, 0.65, 0.48]),
         ),
     ]
     .into_iter()
@@ -501,7 +501,7 @@ mod tests {
         assert_eq!(glass.name, "Transparent Glass");
         assert!(near(
             glass.options.playlist_track_background_transparency,
-            0.28,
+            0.48,
             1e-6
         ));
         assert_eq!(theme_by_id(0).name, "Classic Gray");
