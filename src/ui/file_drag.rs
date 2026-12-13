@@ -10,7 +10,7 @@
 //!   playlist it drops there; anywhere else the drag is cancelled.
 //! - **Drop target** ([`playlist`]): while a drag is over the playlist the playlist shows where it lands ([`place`]),
 //!   in `accent` pulsing k = 0.9 + 0.1·sin(2π·0.4·t), with 2t lines: over an audio track a highlight across its row
-//!   (α 0.05k at the row's ends rising to 0.25k at the drop x) and a vertical line at the snapped beat; otherwise an
+//!   (α 0.05k at the row's ends rising to 0.25k at the drop x) and a vertical line at the snapped tick; otherwise an
 //!   insertion line between channels (before or after the hovered channel, by the half of its rows the pointer is in),
 //!   or after the last row (within half a row below it). It shows only where the pointer's position is known: egui
 //!   reports none during an external drag on most platforms (X11, Wayland, the web), and then only the curtain shows.
@@ -418,6 +418,8 @@ mod tests {
             tick,
         };
         assert_eq!(at(100.0 + 2.4 * 32.0, 200.0), Some((track(256), 192.0)));
+        let free = |x, y| place(&song, (&rows, 64.0), pos2(x, y), 100.0, axis, 1.0);
+        assert_eq!(free(100.0 + 2.4 * 32.0, 200.0), Some((track(307), 192.0)));
         assert_eq!(at(50.0, 255.0), Some((track(0), 192.0)));
         // The Instrument's two rows: the upper half (its first row) goes before it, the lower after it.
         let insert = |at, tick| Place::Insert { at, tick };

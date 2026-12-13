@@ -33,6 +33,23 @@ fn wav(samples: &[f32]) -> Vec<u8> {
     bytes
 }
 
+/// wav with a WAV smpl loop over its middle half.
+fn wav_with_loop(samples: &[f32]) -> Vec<u8> {
+    let mut bytes = wav(samples);
+    let mut body = vec![0; 36];
+    body[28..32].copy_from_slice(&1u32.to_le_bytes());
+    body.extend([0; 8]); // First loop's cue point ID and type.
+    body.extend((samples.len() as u32 / 4).to_le_bytes());
+    body.extend((samples.len() as u32 * 3 / 4).to_le_bytes());
+    body.extend([0; 8]); // Fraction and play count.
+    bytes.extend(b"smpl");
+    bytes.extend((body.len() as u32).to_le_bytes());
+    bytes.extend(body);
+    let riff_bytes = u32::try_from(bytes.len() - 8).unwrap();
+    bytes[4..8].copy_from_slice(&riff_bytes.to_le_bytes());
+    bytes
+}
+
 /// The test samples by name: `ramp` (x[i] = i/2^20) and `dc` (0.5), 4 beats long, a beat of 441 Hz `sine`, and
 /// `long`, the ramp 16 beats long.
 fn read(path: &ContentPath) -> Option<Vec<u8>> {
@@ -41,14 +58,18 @@ fn read(path: &ContentPath) -> Option<Vec<u8>> {
     };
     let samples: Vec<f32> = match name.as_str() {
         "ramp" => (0..4 * BEAT).map(|i| i as f32 / SCALE).collect(),
-        "dc" => vec![0.5; 4 * BEAT],
+        "dc" | "loop" => vec![0.5; 4 * BEAT],
         "long" => (0..16 * BEAT).map(|i| i as f32 / SCALE).collect(),
         "sine" => (0..BEAT)
             .map(|i| 0.5 * (std::f32::consts::TAU * 441.0 * i as f32 / RATE).sin())
             .collect(),
         _ => return None,
     };
-    Some(wav(&samples))
+    Some(if name == "loop" {
+        wav_with_loop(&samples)
+    } else {
+        wav(&samples)
+    })
 }
 
 /// A song at 120 BPM with an Audio Clip channel (channel 1).
@@ -234,13 +255,56 @@ fn each_loop_repetition_fades_the_voice_and_relaunches_from_source_time_0() {
 }
 
 #[test]
-fn the_clip_end_fades_its_voices() {
+fn the_clip_end_keeps_playing_sample_tails() {
     let mut song = song();
     clip(&mut song, 0, 4.0, "ramp").visible_len_beats = 1.0;
-    let out = play(&song, 2 * BEAT);
+    let out = play(&song, 4 * BEAT);
     assert_at(&out, BEAT - 1, (BEAT - 1) as f32);
-    assert!(close(at(out[BEAT]), BEAT as f32 * 0.99, 1.0));
-    assert!(out[BEAT + 1000..].iter().all(|&s| s == 0.0), "ended");
+    assert_at(&out, BEAT + 1000, (BEAT + 1000) as f32);
+    assert_at(&out, 4 * BEAT - 1, (4 * BEAT - 1) as f32);
+}
+
+#[test]
+fn lemon_audio_clip_plays_an_embedded_file_loop_once() {
+    let mut song = song();
+    // Keep the clip's own content loop and the song wrap beyond the inspected audio tail.
+    let clip = clip(&mut song, 0, 8.0, "loop");
+    // Force the Lemon processing path while leaving its default loop_use setting enabled. Playlist clips play the
+    // sample file through once; the clip's own loop repetitions are scheduled separately.
+    clip.file
+        .lemon
+        .as_mut()
+        .unwrap()
+        .params
+        .insert("fx_reverse".into(), 1.0);
+
+    let mut cache = SampleCache::default();
+    cache.load(&song, &read);
+    let source = cache
+        .slot(
+            song.channels[1].lanes[0].clips[0]
+                .file
+                .sample
+                .as_deref()
+                .unwrap(),
+        )
+        .unwrap();
+    assert_eq!(
+        source.meta.loop_frames,
+        Some((BEAT as u32, 3 * BEAT as u32)),
+        "the fixture must carry its WAV smpl loop into the sample cache"
+    );
+    let mut engine = SongAudioEngine::with_samples(&song, RATE, &cache).unwrap();
+    engine.play();
+    let out = render(&mut engine, 11 * BEAT / 2);
+    assert!(out[..4 * BEAT].iter().any(|&sample| sample != 0.0));
+    let tail = &out[4 * BEAT + 1000..];
+    let tail_peak = tail.iter().map(|sample| sample.abs()).fold(0.0, f32::max);
+    assert!(
+        tail.iter().all(|&sample| sample == 0.0),
+        "a single playlist clip must not sustain its WAV's embedded loop past the file end; peak {tail_peak}, samples {:?}",
+        [out[4 * BEAT], out[4 * BEAT + 100], out[4 * BEAT + 1000]]
+    );
 }
 
 #[test]

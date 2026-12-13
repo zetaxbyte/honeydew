@@ -29,7 +29,7 @@ use crate::ui::keyboard_settings::{
 };
 use crate::ui::mini_mixer::{self, RowKind};
 use crate::ui::panel_resize::{self, PanelGrab, Sizes, Zone};
-use crate::ui::piano_roll::notes::{GridSize, Snap};
+use crate::ui::piano_roll::notes::{GridSize, Snap, SnapMode};
 use crate::ui::preview::ClipKey;
 use crate::ui::region::{self, TimeRange};
 use crate::ui::sample_row;
@@ -530,8 +530,10 @@ pub struct MainScreen {
     header_busy: bool,
     /// The hold on a header, until its release.
     hold: Option<HeaderHold>,
-    /// The ruler's Snap button: what the playhead knob's drop and the ruler's taps and range snap to.
+    /// The ruler's Snap button: what clip editing, the playhead knob's drop and ruler taps snap to.
     pub(crate) snap: Snap,
+    /// The first playlist frame uses adaptive Auto snapping; later menu selections remain in effect.
+    snap_initialized: bool,
     /// The snap-mode list is open.
     snap_menu: bool,
     /// A mini-mixer control's touch (its channel and param), for the app's recent control; the app takes it.
@@ -595,6 +597,7 @@ impl MainScreen {
         let c = &theme.colors;
         let text = c.text.to_color32();
         let editor = app.regions.editor;
+        self.initialize_playlist_snap();
         self.snap.size = app.settings.grid_size;
         let (ruler_area, track_area) =
             editor.split_top_bottom_at_y(editor.top() + timeline::ruler_h(m));
@@ -855,7 +858,7 @@ impl MainScreen {
         actions.insert = self.insert_popup(ui.ctx(), screen, &cx);
 
         // Before the knob, which covers it at beat 0 and takes the touches there while it shows. The grid size is an
-        // app setting (#53): its menu's pick is saved with the settings.
+        // app setting (#53): its menu's pick is saved with the settings. The playlist starts in Auto mode.
         self.snap_input(ui, ruler_area, &cx);
         app.settings.grid_size = self.snap.size;
         // The playhead knob rides the live playhead on the time ruler's middle line (`timeline::PlayheadKnob`), fading
@@ -873,10 +876,16 @@ impl MainScreen {
             None => {}
         }
         // The keymap's editing actions, after the popups (the snap menu's too), which take Escape first
-        // (`ui/edit_keys.rs`); paste and Add clip land on the snap mode's grid, as the insert menu does.
+        // (`ui/edit_keys.rs`); paste and Add clip use the active snap grid, or whole ticks with Snap off.
         let auto = grid_ticks(axis, app.song.time_sig, m);
         self.clips
-            .keys(ui, app, self.snap.grid(auto, app.song.time_sig));
+            .keys(
+                ui,
+                app,
+                self.snap
+                    .active(auto, app.song.time_sig)
+                    .unwrap_or(1.0),
+            );
         // A file dragged over the playlist: where it would land.
         let rows: Vec<_> = (placed.iter())
             .map(|&(i, at)| {
@@ -884,7 +893,7 @@ impl MainScreen {
                 (t.channel, t.lane, top_of(at), row_h * t.rows())
             })
             .collect();
-        let unit = self.snap.grid(auto, app.song.time_sig);
+        let unit = self.snap.active(auto, app.song.time_sig).unwrap_or(1.0);
         let area = (track_area, grid);
         crate::ui::file_drag::playlist(ui, &cx, app.song, area, (&rows, row_h), axis, unit);
         // A view that moved goes into the song, saved with it (HEAD@296; no edit, nor an unsaved change).
@@ -897,6 +906,14 @@ impl MainScreen {
                 f64::from(unit / beat_w),
                 f64::from(unit / row_h),
             ];
+        }
+    }
+
+    /// Start playlist editing in adaptive Auto mode while keeping the user's snap-menu choice afterward.
+    fn initialize_playlist_snap(&mut self) {
+        if !self.snap_initialized {
+            self.snap.mode = SnapMode::Auto;
+            self.snap_initialized = true;
         }
     }
 
@@ -2509,6 +2526,19 @@ mod tests {
     }
 
     #[test]
+    fn playlist_snap_starts_on_auto_and_keeps_a_later_menu_choice() {
+        let mut screen = MainScreen::default();
+        screen.snap.size = GridSize::Note(16, false);
+        screen.initialize_playlist_snap();
+        assert_eq!(screen.snap.mode, SnapMode::Auto);
+
+        screen.snap.mode = SnapMode::Beat;
+        screen.initialize_playlist_snap();
+        assert_eq!(screen.snap.mode, SnapMode::Beat);
+        assert_eq!(screen.snap.grid(60.0, TimeSig::default()), f64::from(PPQ));
+    }
+
+    #[test]
     fn each_channel_gets_its_last_keyboard_view_back() {
         let mut screen = MainScreen::default();
         let a = keyboard::KeyView {
@@ -2744,6 +2774,11 @@ mod tests {
         preview: Option<ClipKey>,
         events: Vec<egui::Event>,
     ) -> Frame {
+        // Most layout tests exercise Auto's adaptive grid. The production default is covered separately above.
+        if !screen.snap_initialized {
+            screen.snap.mode = SnapMode::Auto;
+            screen.snap_initialized = true;
+        }
         *time += 0.1;
         let size = vec2(1170.0, 540.0);
         let input = egui::RawInput {
@@ -4494,6 +4529,33 @@ mod tests {
         assert!(rig.plus_shown());
         rig.click(pos2(600.0, 80.0));
         assert!(!rig.plus_shown());
+    }
+
+    #[test]
+    fn an_audio_clip_can_be_added_between_beats_with_snap_off() {
+        let mut song = song_with_a_clip();
+        song.add_channel(ChannelKind::AudioClip);
+        let mut rig = Rig::new(song);
+        rig.screen.snap.on = false;
+
+        // The first tap makes the empty Audio Clip track current. The second opens its insert menu at half a beat.
+        let at = pos2(GRID_X + 0.5 * BEAT_PT, 272.0);
+        assert_eq!(rig.click(at), (None, None));
+        assert_eq!(rig.click(at), (None, None));
+        assert!(rig.plus_shown());
+
+        // The sample picker must keep the selected tick rather than rounding back to the old whole-beat grid.
+        assert_eq!(
+            rig.plus(),
+            (
+                None,
+                Some(Nav::Open(Overlay::TrackSamplePicker {
+                    channel: 3,
+                    lane: 0,
+                    tick: 64,
+                }))
+            )
+        );
     }
 
     #[test]

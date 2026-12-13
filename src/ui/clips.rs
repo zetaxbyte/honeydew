@@ -5,8 +5,8 @@
 //! `Duplicate`, `Delete`, `Snap`, `Edit`, `More...` above it: `Copy` fills the clipboard, deselects and flashes
 //! [`COPIED`] (a Honeydew change, 0.5.6), `Duplicate` (#68) puts a copy right after the selection. Dragging a clip
 //! moves it, dragging a handle resizes it (each clip of a
-//! group). Positions snap to the ruler's Snap unit (its mode, Auto by the zoom); with Snap off, drags go to whole ticks
-//! while the insert menu, `Duplicate` and `Snap` keep the mode's unit. Clips drag between tracks of any channel by lane
+//! group). Positions snap to the ruler's Snap unit (its mode, Auto by the zoom); with Snap off, placement and drags go
+//! to whole ticks while `Duplicate` and `Snap` keep the mode's unit. Clips drag between tracks of any channel by lane
 //! kind ([`Clips::drag_rows`]).
 //!
 //! Gestures, each decided from its touch-down by the shared law ([`gesture::is_long`], [`gesture::left_calm`]):
@@ -516,7 +516,10 @@ impl Clips {
     ) -> Option<Nav> {
         let (m, sig) = (app.cx.m, app.song.time_sig);
         let auto = grid_ticks(axis, sig, m);
-        let (snap, drag_unit) = (snap.grid(auto, sig), snap.active(auto, sig).unwrap_or(1.0));
+        let (snap_grid, placement_grid) = (
+            snap.grid(auto, sig),
+            snap.active(auto, sig).unwrap_or(1.0),
+        );
         let bar = app.song.time_sig.bar_beats();
         // A clip that went away (undo, another song), or whose track no longer shows (`Hide track`), takes its selection
         // and gesture with it.
@@ -587,7 +590,7 @@ impl Clips {
             if tap.secondary_clicked()
                 && let Some(p) = tap.interact_pointer_pos()
             {
-                self.insert = Some((channel, lane, cell(axis.tick(p.x), snap)));
+                self.insert = Some((channel, lane, cell(axis.tick(p.x), placement_grid)));
             }
         }
 
@@ -804,7 +807,8 @@ impl Clips {
         }) {
             self.insert = None;
         }
-        let (on_menu, picker) = self.insert_menu(ui, app, grid, rows, axis, (snap, bar), pressed);
+        let (on_menu, picker) =
+            self.insert_menu(ui, app, grid, rows, axis, (placement_grid, bar), pressed);
         if on_menu {
             landed = None;
         }
@@ -871,7 +875,7 @@ impl Clips {
             if stale {
                 self.touch = Some(touch);
             } else {
-                nav = self.decide(app, touch, (pos, now, down), rows, (axis, snap));
+                nav = self.decide(app, touch, (pos, now, down), rows, (axis, placement_grid));
             }
             if let Some(t) = self.touch.filter(|t| matches!(t.on, Target::Lane(..))) {
                 // A held touch on empty space grows the marquee's square.
@@ -905,7 +909,11 @@ impl Clips {
                 && let Some(&(channel, lane, _)) =
                     rows.iter().find(|r| r.2.y_range().contains(marquee.from.y))
             {
-                self.insert = Some((channel, lane, cell(axis.tick(marquee.from.x), snap)));
+                self.insert = Some((
+                    channel,
+                    lane,
+                    cell(axis.tick(marquee.from.x), placement_grid),
+                ));
                 ui.ctx().request_repaint();
             }
             if down && !multi && !stale {
@@ -951,8 +959,8 @@ impl Clips {
         let clicked = self
             .row
             .show(ui, "clip_button", sel, view, &labels, &app.cx);
-        let button = clicked.and_then(|(i, center)| self.act(app, i, center, snap));
-        self.follow_drag(ui, app, axis, drag_unit, rows);
+        let button = clicked.and_then(|(i, center)| self.act(app, i, center, snap_grid));
+        self.follow_drag(ui, app, axis, placement_grid, rows);
         self.follow_fade(ui, app, axis);
         // A handle let go wobbles from the growth it had.
         if self.touch.is_none() && self.drag.is_none() {
