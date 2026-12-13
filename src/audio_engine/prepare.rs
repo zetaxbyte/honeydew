@@ -71,6 +71,10 @@ pub(super) enum Action {
     ClipFade {
         pad: usize,
     },
+    /// The visible end of one audio clip stops every voice of its slot.
+    ClipEnd {
+        pad: usize,
+    },
     /// A slide event for every instrument of the channel: the offsets of every voice. `key` is the slide note's, for
     /// The key range.
     Slide {

@@ -787,6 +787,11 @@ impl SongAudioEngine {
                         clips.fade(pad);
                     }
                 }
+                Action::ClipEnd { pad } => {
+                    if let Some(clips) = self.clips[event.channel].as_mut() {
+                        clips.end(pad);
+                    }
+                }
                 Action::ClipParam { pad, index, value } => {
                     if let Some(clips) = self.clips[event.channel].as_mut() {
                         clips.set_param(pad, index, value);

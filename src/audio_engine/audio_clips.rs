@@ -202,6 +202,15 @@ impl Clips {
         }
     }
 
+    /// A fade at the right edge would still mix frames outside the clip.
+    pub fn end(&mut self, pad: usize) {
+        if let Some(Some(lemon)) = self.lemon.get_mut(pad) {
+            lemon.engine.reset();
+        } else {
+            self.sampler.reset_pad(pad);
+        }
+    }
+
     pub fn set_param(&mut self, pad: usize, index: usize, value: f32) {
         if value.is_finite() && (0.0..=1.0).contains(&value) {
             if let Some(param) = self.params.get_mut(pad).and_then(|p| p.get_mut(index)) {
@@ -341,10 +350,9 @@ fn envelope(clip: &Clip, env_param: i16) -> Result<Clip, EngineError> {
     )
 }
 
-/// The actions one loop pass of an audio clip adds, at most: its first hit, envelope steps, and a repetition's fade
-/// and start.
+/// Each pass has a hit, its envelope steps and either a fade before the next pass or a stop at the visible end.
 pub(super) fn plays_per_pass(clip: &Clip) -> Result<usize, EngineError> {
-    let mut plays = 1;
+    let mut plays = 2;
     for env_param in ENVELOPES {
         plays += envelope(clip, env_param)?.events.len();
     }
@@ -519,9 +527,8 @@ pub fn fit_audio_clip(clip: &mut Clip, samples: &SampleCache, bpm: f64, b: u32) 
 /// - at the start, a hit from source time offset·r·60/BPM, r the slot's Speed ratio (vel 1, centred; Honeydew change,
 ///   PR #173: it used to leave r out, see [`Clips::relaunch`]);
 /// - at start − offset + n·L (n ≥ 1) inside [start, end), a fade then a hit from source time 0;
+/// - at the visible end, stop just this clip's voices;
 /// - each envelope step, repeated with the content loop inside the visible length.
-///
-/// The visible end bounds hits, but does not fade an active sample, which plays through its natural tail.
 pub(super) fn actions(
     song: &Song,
     channel: usize,
@@ -565,6 +572,7 @@ pub(super) fn actions(
                 push(at, Action::ClipHit { pad, offset: 0.0 })?;
             }
         }
+        push(end, Action::ClipEnd { pad })?;
         for (index, env_param) in ENVELOPES.into_iter().enumerate() {
             let steps = envelope(clip, env_param)?;
             for (tick, event) in steps.events_in_song_range(0, u64::MAX) {

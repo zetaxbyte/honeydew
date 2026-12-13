@@ -389,13 +389,19 @@ impl PadSampler {
         }
     }
 
-    /// Fast-fades every voice of `pad` (c = 0.01 per sample), as a choke does: an audio clip's loop repetition and
-    /// end.
+    /// Fast-fades every voice of `pad` (c = 0.01 per sample) when a clip repeats or the transport stops.
     pub fn fade(&mut self, pad: usize) {
         if pad < self.pads.len() {
             self.voices[pad * VOICES_PER_PAD..][..VOICES_PER_PAD]
                 .iter_mut()
                 .for_each(fade);
+        }
+    }
+
+    /// Stops all voices of one clip at its visible end, keeping other pads and slot settings intact.
+    pub fn reset_pad(&mut self, pad: usize) {
+        if pad < self.pads.len() {
+            self.voices[pad * VOICES_PER_PAD..][..VOICES_PER_PAD].fill(Voice::default());
         }
     }
 

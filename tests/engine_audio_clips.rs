@@ -255,13 +255,35 @@ fn each_loop_repetition_fades_the_voice_and_relaunches_from_source_time_0() {
 }
 
 #[test]
-fn the_clip_end_keeps_playing_sample_tails() {
+fn a_three_second_clip_stops_at_its_visible_end() {
     let mut song = song();
-    clip(&mut song, 0, 4.0, "ramp").visible_len_beats = 1.0;
-    let out = play(&song, 4 * BEAT);
-    assert_at(&out, BEAT - 1, (BEAT - 1) as f32);
-    assert_at(&out, BEAT + 1000, (BEAT + 1000) as f32);
-    assert_at(&out, 4 * BEAT - 1, (4 * BEAT - 1) as f32);
+    // Six beats at 120 BPM, starting at beat one. The source has another five seconds of audio.
+    clip(&mut song, 128, 16.0, "long").visible_len_beats = 6.0;
+    let out = play(&song, 8 * BEAT);
+    assert_at(&out, 7 * BEAT - 1, (6 * BEAT - 1) as f32);
+    assert!(out[7 * BEAT..].iter().all(|&s| s == 0.0));
+}
+
+#[test]
+fn a_lemon_clip_ends_after_a_seek_without_cutting_an_overlapping_clip() {
+    let mut song = song();
+    let c = clip(&mut song, 0, 4.0, "dc");
+    c.visible_len_beats = 1.0;
+    c.file
+        .lemon
+        .as_mut()
+        .unwrap()
+        .params
+        .insert("fx_reverse".into(), 1.0);
+    slot(c).params[1] = 0.0; // Left only.
+    slot(clip(&mut song, 0, 4.0, "dc")).params[1] = 1.0; // Right only.
+    let mut engine = engine(&song);
+    engine.play();
+    engine.seek(64);
+    let (left, right) = render_lr(&mut engine, BEAT);
+    assert!(left[BEAT / 2 - 1] > 0.1);
+    assert!(left[BEAT / 2..].iter().all(|&s| s == 0.0));
+    assert!(right.iter().all(|&s| s > 0.1));
 }
 
 #[test]
