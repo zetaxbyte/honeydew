@@ -268,7 +268,20 @@ pub fn show(
     }
     for module in &ch.rack.modules {
         crate::panels::post_loop(ui.ctx(), module, &app.audio.samples);
-        crate::panels::inst::dw_sampler::post_image(&ui, module, &app.audio.samples);
+        if module.type_id == 1 {
+            let zone = state
+                .panel
+                .meters
+                .as_deref()
+                .and_then(|meters| {
+                    meters.iter().find(|m| {
+                        m.key.channel == channel && m.key.instance_id == module.instance_id
+                    })
+                })
+                .and_then(|meter| honeydew_audio::dw_sampler::ImgPlayback::read(&meter.analysis))
+                .map(|playback| playback.zone);
+            crate::panels::inst::dw_sampler::post_image(&ui, module, &app.audio.samples, zone);
+        }
     }
     let rate = app.audio.sample_rate().map_or(0.0, |r| r as f32);
     crate::panels::set_text_env(ui.ctx(), app.song.tempo_bpm, rate);

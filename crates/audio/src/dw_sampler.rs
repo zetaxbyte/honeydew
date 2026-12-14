@@ -141,6 +141,8 @@ pub const IMG_AUDITION_TIME: u32 = u32::MAX - 3;
 /// Duration in source seconds; zones shorter than this keep their original length. A quarter-second window
 /// preserves a short phrase instead of the old 40 ms buzz; Speed stretches its transport independently of pitch.
 pub const IMG_SHORT_SECONDS: f64 = 0.25;
+/// Fixed-size editor telemetry, so audio-device analysis slots do not change after they are allocated.
+const IMG_PLAYBACK_LEN: usize = 6;
 /// The final streamed slot is reserved for the independent spectrum audition. Normal RAM polyphony stays 512.
 const AUDITION_RING: usize = STREAM_VOICES - 1;
 const AUDITION_VOICE: usize = VOICES;
@@ -148,6 +150,36 @@ const AUDITION_VOICE: usize = VOICES;
 const PITCH_BEND: usize = 4;
 /// The panel setting key of PB Range (SAMPLE `1.8`, `panels::cstm`): k/12 for k semitones, 1…12.
 const PB_RANGE_SETTING: u32 = 11_800;
+
+/// The DW Sampler's current IMG source position for its editor.
+///
+/// Position and loop endpoints use normalized forward coordinates over the playable zone. During reverse
+/// playback the position moves from right to left, so the display does not need to reverse it again.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ImgPlayback {
+    pub position: f32,
+    pub short_loop: Option<(f32, f32)>,
+    pub zone: usize,
+    pub audition: bool,
+}
+
+impl ImgPlayback {
+    /// Decode the fixed-size analysis slab published by the sampler.
+    pub fn read(slab: &[f32]) -> Option<Self> {
+        let &[1.0, position, start, end, zone, audition] = slab else {
+            return None;
+        };
+        if !position.is_finite() || !zone.is_finite() || zone < 0.0 {
+            return None;
+        }
+        Some(Self {
+            position: position.clamp(0.0, 1.0),
+            short_loop: (0.0 <= start && start < end && end <= 1.0).then_some((start, end)),
+            zone: zone as usize,
+            audition: audition == 1.0,
+        })
+    }
+}
 
 /// Voices per sampler; a note with none free is dropped. A streamed zone plays in one of the first
 /// [`STREAM_VOICES`], which have rings.
@@ -453,6 +485,7 @@ struct Voice {
     stage: Stage,
     level: f32,
     key: u8,
+    started_at: u64,
     zone: usize,
     pos: f64,
     /// IMG may keep sounding after the original sample player's cursor reaches its end.
@@ -494,6 +527,26 @@ struct ImgVoice {
 }
 
 impl ImgVoice {
+    fn playback(&self, span: (f64, f64), zone: usize, audition: bool) -> [f32; IMG_PLAYBACK_LEN] {
+        let width = span.1 - span.0;
+        let Some(source) = map_img_position(self.source, span, self.looped, self.ping_pong) else {
+            return [0.0; IMG_PLAYBACK_LEN];
+        };
+        let normalized = |frame: f64| ((frame - span.0) / width).clamp(0.0, 1.0) as f32;
+        let (start, end) = self
+            .looped
+            .filter(|_| self.short_loop)
+            .map_or((0.0, 0.0), |(a, b)| (normalized(a), normalized(b)));
+        [
+            1.0,
+            normalized(source),
+            start,
+            end,
+            zone as f32,
+            f32::from(audition),
+        ]
+    }
+
     fn finished(&self) -> bool {
         self.initialized && self.ended && self.synth.finished()
     }
@@ -845,7 +898,11 @@ fn img_frame(
             );
             img.analysis_wait = IMG_ANALYSIS_HOP as u16;
         } else {
-            // A live streamer is still filling this bounded window. Retry in a short interval instead of moving past it.
+            // After dragging to an uncached loop, the old spectrum belongs to a different region. Wait at
+            // the new start without sounding the old region or advancing its replacement's cursor.
+            if short && mode_changed {
+                img.synth = Synthesis::default();
+            }
             img.analysis_wait = 16;
             missed = true;
         }
@@ -1002,6 +1059,9 @@ pub struct DwSampler {
     audition_time: f32,
     /// A spectrum hold's screen-only anchor for ordinary piano-roll notes while Short Loop is enabled.
     short_loop_time: Option<f32>,
+    /// Fixed-length UI telemetry. The device sizes analysis slots before playback starts.
+    img_playback: [f32; IMG_PLAYBACK_LEN],
+    note_order: u64,
 }
 
 impl DwSampler {
@@ -1031,6 +1091,8 @@ impl DwSampler {
             sample_rate,
             audition_time: 0.0,
             short_loop_time: None,
+            img_playback: [0.0; IMG_PLAYBACK_LEN],
+            note_order: 0,
         }
     }
 
@@ -1319,7 +1381,9 @@ impl Instrument for DwSampler {
         if let Some(rings) = &self.rings {
             rings.start(index, zone, pos as usize, reverse);
         }
+        self.note_order = self.note_order.wrapping_add(1);
         self.voices[index] = Voice {
+            started_at: self.note_order,
             stage: if instant { Stage::Decay } else { Stage::Attack },
             level: if instant { 1.0 } else { 0.0 },
             key,
@@ -1380,6 +1444,7 @@ impl Instrument for DwSampler {
         for rings in self.img_rings() {
             (0..STREAM_VOICES).for_each(|voice| rings.stop(voice));
         }
+        self.img_playback.fill(0.0);
     }
 
     fn process(&mut self, left: &mut [f32], right: &mut [f32], context: ProcessContext) {
@@ -1394,12 +1459,15 @@ impl Instrument for DwSampler {
             rings,
             img_rings,
             analyzer,
+            img_playback,
             ..
         } = self;
         let rate = *sample_rate;
         let beats_per_frame = f64::from(context.tempo_bpm) / (60.0 * f64::from(rate));
         let mut analysis_left = [0.0; img_synth::WINDOW];
         let mut analysis_right = [0.0; img_synth::WINDOW];
+        let mut cursor = None;
+        img_playback.fill(0.0);
         for (slot, voice) in voices.iter_mut().enumerate() {
             let audition = slot == AUDITION_VOICE;
             let index = if audition { AUDITION_RING } else { slot };
@@ -1422,7 +1490,7 @@ impl Instrument for DwSampler {
                     rings.stop(index);
                 }
             }
-            if voice.dry_done && !img_enabled {
+            if !img_enabled && (voice.dry_done || audition) {
                 voice.stage = Stage::Off;
                 if let Some(rings) = disk {
                     rings.stop(index);
@@ -1526,7 +1594,8 @@ impl Instrument for DwSampler {
                         (&mut analysis_left, &mut analysis_right),
                     );
                     img_missed |= missed;
-                    if !voice.img.synth.started() {
+                    // Do not play the dry file head outside a selected loop while a disk window loads.
+                    if !img_short_loop && !voice.img.synth.started() {
                         // A live disk window may not have arrived yet. Keep the original DW cursor audible
                         // until IMG can analyze its first complete frame. `missed` is only set on retry frames;
                         // between retries, the pending analysis window must still keep the dry cursor audible.
@@ -1641,6 +1710,16 @@ impl Instrument for DwSampler {
                     rings.stop(index);
                 }
             }
+            // Prefer the held preview, then the latest held key, then any remaining release tail.
+            // A reused voice slot may be earlier in the array than a note that started before it.
+            if img_enabled
+                && voice.stage != Stage::Off
+                && !voice.img.ended
+                && voice.img.synth.started()
+            {
+                let priority = (voice.stage.held(), audition, voice.started_at);
+                cursor = cursor.max(Some((priority, slot)));
+            }
             for rings in img_rings.iter().flatten() {
                 if img_missed {
                     rings.underrun();
@@ -1650,6 +1729,17 @@ impl Instrument for DwSampler {
                 }
             }
         }
+        if let Some((_, slot)) = cursor {
+            let voice = &voices[slot];
+            *img_playback =
+                voice
+                    .img
+                    .playback(zones[voice.zone].span, voice.zone, slot == AUDITION_VOICE);
+        }
+    }
+
+    fn analysis(&self) -> &[f32] {
+        &self.img_playback
     }
 
     fn set_controller(&mut self, index: usize, value: f32) {

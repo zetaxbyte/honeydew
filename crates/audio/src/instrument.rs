@@ -26,6 +26,10 @@ pub trait Instrument: Send {
     /// position of the block's first frame (`start_beat`), the tempo and whether the transport runs (`playing`), for
     /// LFOs that lock to the song while it plays and run free otherwise.
     fn process(&mut self, left: &mut [f32], right: &mut [f32], context: ProcessContext);
+    /// Panel data after the last block. The device sizes its buffers once, so the length must stay fixed even at rest.
+    fn analysis(&self) -> &[f32] {
+        &[]
+    }
     /// The song tempo, for tempo-synced params. The engine calls it once after construction.
     fn set_tempo_bpm(&mut self, _bpm: f32) {}
     /// Channel param `index` is now `value`, the param's normalized v in 0..=1: 4 Pitch Bend,
@@ -122,6 +126,8 @@ pub struct InstrumentModule {
     left: Vec<f32>,
     right: Vec<f32>,
     meter: MeterSnapshot,
+    /// A bypassed instrument stops processing. Publish its initial state in place of a frozen display.
+    idle_analysis: Box<[f32]>,
     /// The `ADD1` key range, both bounds inclusive. Full by default.
     pub keys: (u8, u8),
     /// Its key-learn is active (`Set Range` waits for a key): it hears no notes.
@@ -137,6 +143,7 @@ impl InstrumentModule {
     /// Wraps `instrument`, with scratch room for `max_block` frames (larger blocks are rendered in parts).
     pub fn new(instrument: Box<dyn Instrument>, max_block: usize) -> Self {
         Self {
+            idle_analysis: instrument.analysis().into(),
             instrument,
             enabled: true,
             common: CommonModule::default(),
@@ -242,6 +249,15 @@ impl InstrumentModule {
     /// The last block's peaks of the instrument's own output (no gain reduction).
     pub fn meter(&self) -> MeterSnapshot {
         self.meter
+    }
+
+    /// The panel data corresponding to this module's last rendered block.
+    pub fn analysis(&self) -> &[f32] {
+        if self.common.runs(self.enabled) {
+            self.instrument.analysis()
+        } else {
+            &self.idle_analysis
+        }
     }
 }
 

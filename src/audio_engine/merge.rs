@@ -268,6 +268,9 @@ mod tests {
 
     use honeydew_audio::ProcessContext;
     use honeydew_audio::device::AudioRenderer;
+    use honeydew_audio::dw_sampler::{
+        IMG_AUDITION, IMG_AUDITION_TIME, IMG_ENABLE, IMG_SHORT_LOOP, IMG_TIME, ImgPlayback,
+    };
     use honeydew_audio::instrument::Instrument;
 
     use super::*;
@@ -508,6 +511,62 @@ mod tests {
             song
         };
         heard_from_beat_4(&zoned(48), &zoned(60));
+    }
+
+    #[test]
+    fn dw_sampler_img_playback_tracks_piano_roll_and_spectrum_audition() {
+        let mut song = two_notes(SynthKind::DwSampler, 60);
+        let module = &mut song.channels[1].rack.modules[0];
+        let id = module.instance_id;
+        module.file.custom_data = Some(dw_zone(60));
+        module.params[IMG_ENABLE] = 1.0;
+        module.params[IMG_SHORT_LOOP] = 1.0;
+        module.params[IMG_TIME] = 0.25;
+        song.channels[1].lanes[0].clips[0].events = vec![note(0.0, 2.0, 60)];
+
+        let mut samples = crate::sample_cache::SampleCache::default();
+        samples.load(&song, &read);
+        let mut engine = SongAudioEngine::with_samples(&song, 48_000.0, &samples).unwrap();
+        let index = (0..engine.meter_count())
+            .find(|&i| {
+                let key = engine.meter_key(i);
+                key.channel == 1 && key.instance_id == id
+            })
+            .unwrap();
+        let len = engine.analysis(index).len();
+        let cursor = |engine: &SongAudioEngine| {
+            assert_eq!(engine.analysis(index).len(), len);
+            ImgPlayback::read(engine.analysis(index))
+        };
+        assert!(cursor(&engine).is_none());
+        engine.play();
+        // At 120 BPM a quarter beat advances halfway through the selected source region.
+        assert!(energy(&render(&mut engine, 0.25)) > 0.01);
+        let first = cursor(&engine).unwrap();
+        assert!(!first.audition);
+        assert!((first.position - 0.375).abs() < 0.001);
+        render(&mut engine, 0.30);
+        assert!((cursor(&engine).unwrap().position - 0.275).abs() < 0.001);
+
+        // Holding a different region takes priority, then the scheduled voice continues in that region.
+        engine.set_setting(1, id, IMG_AUDITION_TIME, 0.5);
+        engine.set_setting(1, id, IMG_AUDITION, 61.0);
+        render(&mut engine, 0.25);
+        let held = cursor(&engine).unwrap();
+        assert!(held.audition);
+        assert!((held.position - 0.625).abs() < 0.001);
+        engine.set_setting(1, id, IMG_AUDITION, 0.0);
+        render(&mut engine, 0.1);
+        let resumed = cursor(&engine).unwrap();
+        assert!(!resumed.audition);
+        assert_eq!(resumed.short_loop, held.short_loop);
+
+        engine.set_param(1, id, -2, 0.0); // Bypass while the note is still held.
+        render(&mut engine, 0.1);
+        assert!(cursor(&engine).is_none());
+        engine.set_param(1, id, -2, 1.0);
+        render(&mut engine, 1.5);
+        assert!(cursor(&engine).is_none());
     }
 
     /// A Slicer's new Sensitivity slices its loop again, heard.

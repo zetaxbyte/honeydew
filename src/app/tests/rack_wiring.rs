@@ -2399,11 +2399,17 @@ fn dw_img_controls_edit_the_same_sampler_live_without_rebuilding_its_sample() {
             "IMG control {param} is reachable: {rect:?}"
         );
         let before = dw_module(&rig).params[param];
+        // Mix starts at its upper limit, so exercise it by dragging down.
+        let up = before < 1.0;
+        let to = from + vec2(0.0, if up { -80.0 } else { 80.0 });
         rig.press(from);
-        rig.drag_to(from - vec2(0.0, 80.0));
-        rig.release(from - vec2(0.0, 80.0));
+        rig.drag_to(to);
+        rig.release(to);
         let value = dw_module(&rig).params[param];
-        assert!(value > before, "IMG param {param}: {before} -> {value}");
+        assert!(
+            if up { value > before } else { value < before },
+            "IMG param {param}: {before} -> {value}"
+        );
         let sent = rig.take();
         assert!(
             sent.iter()

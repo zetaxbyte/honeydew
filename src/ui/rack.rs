@@ -2556,7 +2556,7 @@ impl RackPanel {
         });
         panels::post_feed(ui, id, feed);
         // Its analysis shows: the engine feeds it a second more (#183, #184: it rests unwatched).
-        if feed.is_some_and(|(_, slab)| !slab.is_empty()) {
+        if feed.is_some_and(|(_, slab)| !slab.is_empty()) && !is_instrument(module.type_id) {
             edits.sent.push((honeydew_audio::analysis::WATCH, 1.0));
         }
         // A Note Echo's `Stop` is enabled while echoes are pending.

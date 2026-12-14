@@ -1323,16 +1323,23 @@ impl AudioRenderer for SongAudioEngine {
         self.held_meters[index]
     }
 
-    /// An effect's analysis after the last segment, or a note effect's after the last render call.
-    /// Empty for a channel or an instrument.
+    /// An instrument's or effect's analysis after the last segment, or a note effect's after the last render call.
     fn analysis(&self, index: usize) -> &[f32] {
         if !self.note_slabs[index].is_empty() {
             return &self.note_slabs[index];
         }
         let key = self.meter_keys[index];
-        match key.instance_id {
-            ..=0 => &[],
-            id => (self.audio.effect(key.channel, id)).map_or(&[], |effect| effect.analysis()),
+        if key.instance_id <= 0 {
+            &[]
+        } else if let Some((_, module)) = self.instruments[key.channel]
+            .iter()
+            .find(|(id, _)| *id == key.instance_id)
+        {
+            module.analysis()
+        } else {
+            self.audio
+                .effect(key.channel, key.instance_id)
+                .map_or(&[], |effect| effect.analysis())
         }
     }
 

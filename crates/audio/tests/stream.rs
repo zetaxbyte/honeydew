@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use honeydew_audio::ProcessContext;
 use honeydew_audio::dw_sampler::{
-    DwSampler, DwZone, IMG_ENABLE, IMG_MIX, IMG_SCALE, IMG_SPEED, IMG_TIME,
+    DwSampler, DwZone, IMG_ENABLE, IMG_MIX, IMG_SCALE, IMG_SHORT_LOOP, IMG_SPEED, IMG_TIME,
+    ImgPlayback,
 };
 use honeydew_audio::dwp::{Midi, Zone};
 use honeydew_audio::flac_writer::flac;
@@ -328,6 +329,26 @@ fn a_live_img_seek_uses_dw_audio_until_its_analysis_window_is_ready() {
         live.img_rings().all(|rings| rings.underruns() > 0),
         "missing data stays counted"
     );
+
+    // With a selected short region, neither the file head nor a moving cursor should leak through.
+    live.reset();
+    live.set_parameter(IMG_SHORT_LOOP, 1.0);
+    let pending = render(&mut live, 65, 4096, 256, || {});
+    assert!(pending.iter().all(|&sample| sample == 0.0));
+    assert!(ImgPlayback::read(live.analysis()).is_none());
+
+    // Also check a live drag from a resident loop to an uncached one on the same voice.
+    let (mut l, mut r) = ([0.0; 512], [0.0; 512]);
+    live.set_parameter(IMG_TIME, 0.0);
+    live.process(&mut l, &mut r, context());
+    assert!(ImgPlayback::read(live.analysis()).is_some());
+    assert!(l.iter().any(|&s| s != 0.0));
+    l.fill(0.0);
+    r.fill(0.0);
+    live.set_parameter(IMG_TIME, 0.68);
+    live.process(&mut l, &mut r, context());
+    assert!(ImgPlayback::read(live.analysis()).is_none());
+    assert!(l.iter().chain(&r).all(|&s| s == 0.0));
 }
 
 /// A player of [`VOICES`] voices that streams keeps rings for its first [`STREAM_VOICES`] alone: a streamed note past

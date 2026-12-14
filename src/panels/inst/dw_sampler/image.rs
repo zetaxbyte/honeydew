@@ -8,6 +8,7 @@ use eframe::egui::{
     Align2, Color32, ColorImage, Id, Pos2, Rect, Sense, Stroke, TextureHandle, TextureOptions, Ui,
     pos2, vec2,
 };
+use honeydew_audio::dw_sampler::{IMG_ENABLE, IMG_TIME, ImgPlayback};
 use honeydew_audio::dwp::{Cstm, Zone};
 use honeydew_audio::sample::SampleData;
 use honeydew_audio::sample_image::{self, HEIGHT, Image, WIDTH};
@@ -21,7 +22,7 @@ use crate::sample_cache::{SampleCache, SampleKey};
 use crate::ui::{UiCtx, widgets};
 
 pub(super) const DISPLAY: u32 = 60000;
-const TIME: usize = 34;
+const TIME: usize = IMG_TIME;
 const HOLD_SECONDS: f64 = 0.25;
 
 /// The live, temporary source Time under a long press. Read after drawing the rack in the same frame; a hidden
@@ -30,7 +31,7 @@ const HOLD_SECONDS: f64 = 0.25;
 pub(crate) fn held_time(ui: &Ui, module: &ModuleInstance) -> Option<f32> {
     if module.type_id != 1
         || module.minimized
-        || module.params.get(48).is_some_and(|&v| v == 0.0)
+        || module.params.get(IMG_ENABLE).is_some_and(|&v| v == 0.0)
         || ui.input(crate::ui::focus_lost)
     {
         return None;
@@ -253,15 +254,42 @@ fn source_label(
 
 /// Posts the same PCM zones the instrument plays. Called before the card is drawn, once per rack frame. PCM
 /// identity and playable zone bounds invalidate a preview after sample replacement; settings never reanalyse it.
-pub(crate) fn post_image(ui: &Ui, module: &ModuleInstance, samples: &SampleCache) {
+pub(crate) fn post_image(
+    ui: &Ui,
+    module: &ModuleInstance,
+    samples: &SampleCache,
+    playing_zone: Option<usize>,
+) {
     if module.type_id != 1 || module.minimized {
         return;
     }
     let id = image_id(ui, module);
     let cstm = Cstm::read(module.file.custom_data.as_deref().unwrap_or_default());
-    let zones = sampler_zones(&cstm, samples);
-    let Some(index) = representative(&zones) else {
-        ui.ctx().data_mut(|d| d.remove::<Posted>(id));
+    let mut zones = sampler_zones(&cstm, samples);
+    // Match DwSampler::new's indexing, including programs with an empty file.
+    zones.retain(|(_, pcm)| pcm.frames() > 0);
+    let previous = ui.data(|d| d.get_temp::<Posted>(id));
+    // Keep the last played zone between notes of a multisample program. Replacing the program still resets
+    // gestures and zoom. Changing the sounding zone within that program must not cancel an audition.
+    let same_program = previous.as_ref().is_some_and(|posted| {
+        zones.get(posted.identity.zone).is_some_and(|(_, pcm)| {
+            posted.source.live() && posted.identity.pointer == pcm.ptr() as usize
+        })
+    });
+    let playing_zone = playing_zone.filter(|&index| index < zones.len());
+    let index = playing_zone
+        .or_else(|| {
+            previous
+                .as_ref()
+                .filter(|_| same_program)
+                .map(|p| p.identity.zone)
+        })
+        .or_else(|| representative(&zones));
+    let Some(index) = index else {
+        ui.ctx().data_mut(|d| {
+            d.remove::<Posted>(id);
+            d.remove::<View>(id.with("view"));
+        });
         return;
     };
     let (zone, pcm) = &zones[index];
@@ -277,11 +305,12 @@ pub(crate) fn post_image(ui: &Ui, module: &ModuleInstance, samples: &SampleCache
         end,
         zone: index,
     };
-    let previous = ui.data(|d| d.get_temp::<Posted>(id));
     let mut posted = match previous {
         Some(posted) if posted.identity == identity && posted.source.live() => posted,
         _ => {
-            ui.data_mut(|d| d.remove::<View>(id.with("view")));
+            if !same_program || playing_zone.is_none() {
+                ui.data_mut(|d| d.remove::<View>(id.with("view")));
+            }
             Posted {
                 source: SourceRef::of(pcm),
                 identity,
@@ -412,6 +441,7 @@ const BACK: Color32 = Color32::from_rgb(37, 40, 46);
 const TEXT: Color32 = Color32::from_rgb(174, 181, 190);
 const DARK: Color32 = Color32::from_rgb(7, 15, 22);
 const TEAL: Color32 = Color32::from_rgb(182, 239, 224);
+const PLAYHEAD: Color32 = Color32::from_rgb(255, 224, 113);
 
 #[derive(Clone, Copy)]
 struct Touch {
@@ -930,9 +960,18 @@ pub(super) fn spectrum(
     }
     let mut changed = Vec::new();
     view.held_time = None;
-    if let Some(image) = &ready {
+    let enabled = module.params.get(IMG_ENABLE).is_none_or(|&v| v != 0.0);
+    let playback = crate::panels::fx::live_analysis(ui, module.instance_id)
+        .and_then(|slab| ImgPlayback::read(&slab))
+        .filter(|play| {
+            enabled
+                && posted
+                    .as_ref()
+                    .is_some_and(|p| p.identity.zone == play.zone)
+        });
+    // Keep processing the owning finger (especially its release) while the newly sounding zone loads.
+    if ready.is_some() || !view.touches.is_empty() {
         let _ = ui.interact(plot, widget, Sense::click_and_drag());
-        let enabled = module.params.get(48).is_none_or(|&v| v != 0.0);
         let (pointer, selected, hold) = view.touch(ui, widget, plot, u, enabled);
         let uv = view.uv;
         let reverse = module.params.get(8).is_some_and(|&v| v != 0.0);
@@ -958,6 +997,8 @@ pub(super) fn spectrum(
                 changed.push(TIME);
             }
         }
+    }
+    if let Some(image) = &ready {
         if let Some(posted) = &mut posted {
             posted.refine(ui.ctx(), &view);
             let overview = texture(
@@ -1002,35 +1043,6 @@ pub(super) fn spectrum(
                 TEXT,
             );
         }
-        let time = view.held_time.unwrap_or_else(|| {
-            module
-                .params
-                .get(TIME)
-                .copied()
-                .unwrap_or(0.0)
-                .clamp(0.0, 1.0)
-        });
-        let reverse = module.params.get(8).is_some_and(|&v| v != 0.0);
-        let fraction = if reverse { 1.0 - time } else { time };
-        let x = plot.left() + (fraction - view.uv.left()) / view.uv.width() * plot.width();
-        if x >= plot.left() && x <= plot.right() {
-            painter.line_segment(
-                [pos2(x, plot.top()), pos2(x, plot.bottom())],
-                Stroke::new(if view.held_time.is_some() { 2.0 * t } else { t }, TEAL),
-            );
-            if view.held_time.is_some() {
-                painter.text(
-                    pos2(
-                        x.clamp(plot.left() + 0.4 * u, plot.right() - 0.4 * u),
-                        plot.top() + 0.12 * u,
-                    ),
-                    Align2::CENTER_TOP,
-                    "LOOP",
-                    cx.m.font_id(FontSize::Pt6),
-                    TEAL,
-                );
-            }
-        }
     } else {
         widgets::truncated(
             &painter,
@@ -1052,6 +1064,64 @@ pub(super) fn spectrum(
             [pos2(x, plot.top()), pos2(x, plot.bottom())],
             Stroke::new(t * 0.5, TEXT.gamma_multiply(0.18)),
         );
+    }
+    if let Some(play) = playback {
+        // The clock-aligned meter, including wrap, reverse and freeze, owns the position. Never advance it
+        // from the UI clock or write it back to Time (which would seek the voice each paint).
+        if ui.is_rect_visible(plot) {
+            ui.ctx().request_repaint_after(Duration::from_millis(16));
+        }
+        let overlay = painter.with_clip_rect(plot);
+        let x = |fraction: f32| {
+            plot.left() + (fraction - view.uv.left()) / view.uv.width() * plot.width()
+        };
+        if let Some((start, end)) = play.short_loop {
+            let region = Rect::from_x_y_ranges(x(start)..=x(end), plot.y_range());
+            overlay.rect_filled(region, 0.0, TEAL.gamma_multiply(0.13));
+            for edge in [region.left(), region.right()] {
+                overlay.vline(
+                    edge,
+                    plot.y_range(),
+                    Stroke::new(t, TEAL.gamma_multiply(0.8)),
+                );
+            }
+            let visible = region.intersect(plot);
+            if visible.width() >= 0.9 * u {
+                overlay.text(
+                    visible.center_top() + vec2(0.0, 0.1 * u),
+                    Align2::CENTER_TOP,
+                    "LOOP",
+                    cx.m.font_id(FontSize::Pt6),
+                    TEAL,
+                );
+            }
+        }
+        let cursor = x(play.position);
+        overlay.vline(
+            cursor,
+            plot.y_range(),
+            Stroke::new(3.5 * t, Color32::from_black_alpha(140)),
+        );
+        overlay.vline(cursor, plot.y_range(), Stroke::new(1.8 * t, PLAYHEAD));
+    } else if ready.is_some() {
+        let time = view.held_time.unwrap_or_else(|| {
+            module
+                .params
+                .get(TIME)
+                .copied()
+                .unwrap_or_default()
+                .clamp(0.0, 1.0)
+        });
+        let reverse = module.params.get(8).is_some_and(|&v| v != 0.0);
+        let fraction = if reverse { 1.0 - time } else { time };
+        let x = plot.left() + (fraction - view.uv.left()) / view.uv.width() * plot.width();
+        if x >= plot.left() && x <= plot.right() {
+            painter.vline(
+                x,
+                plot.y_range(),
+                Stroke::new(if view.held_time.is_some() { 2.0 * t } else { t }, TEAL),
+            );
+        }
     }
     let bar = Rect::from_min_max(
         pos2(plot.left(), plot.bottom() + 0.22 * u),
@@ -1207,6 +1277,68 @@ mod tests {
         fn wait(&mut self) {
             for _ in 0..20 {
                 self.frame(Vec::new());
+            }
+        }
+    }
+
+    #[test]
+    fn live_img_cursor_tracks_source_coordinates_under_zoom_without_editing_time() {
+        let mut rig = HoldRig::new();
+        rig.module.params[8] = 1.0; // Audio already accounts for Reverse.
+        let plot = plot_rect(rig.rect, metrics().u(1.0));
+        let panel = Panel::new(display(DISPLAY).p(TIME).draw(spectrum));
+        for (active, position, fraction) in
+            [(1.0, 0.625, 0.75), (1.0, 0.375, 0.25), (0.0, 0.0, 0.0)]
+        {
+            let shapes = rig.screen.frame(vec![], &mut |ui, cx| {
+                let id = image_id(ui, &rig.module);
+                ui.data_mut(|d| {
+                    d.insert_temp(
+                        id.with("view"),
+                        View {
+                            uv: Rect::from_min_max(pos2(0.25, 0.0), pos2(0.75, 1.0)),
+                            ..Default::default()
+                        },
+                    )
+                });
+                let slab = [active, position, 0.375, 0.625, 0.0, 0.0];
+                crate::panels::post_feed(
+                    ui,
+                    rig.module.instance_id,
+                    Some((Default::default(), &slab)),
+                );
+                let edits = crate::panels::show(
+                    ui,
+                    cx,
+                    &panel,
+                    &mut rig.module,
+                    &mut rig.state,
+                    rig.rect,
+                    Color32::RED,
+                );
+                assert!(edits.params.is_empty());
+                assert_eq!(rig.module.params[TIME], 0.17);
+            });
+            let cursor = shapes.iter().find_map(|shape| match &shape.shape {
+                eframe::egui::Shape::LineSegment { points, stroke } if stroke.color == PLAYHEAD => {
+                    Some(points)
+                }
+                _ => None,
+            });
+            assert_eq!(
+                Offscreen::texts(&shapes)
+                    .iter()
+                    .any(|(text, _)| text == "LOOP"),
+                active == 1.0
+            );
+            if active == 1.0 {
+                let x = plot.left() + fraction * plot.width();
+                assert_eq!(
+                    cursor.unwrap(),
+                    &[pos2(x, plot.top()), pos2(x, plot.bottom())]
+                );
+            } else {
+                assert!(cursor.is_none());
             }
         }
     }
@@ -1770,6 +1902,32 @@ mod tests {
     }
 
     #[test]
+    fn multisample_spectrum_follows_the_played_zone_and_keeps_it_between_notes() {
+        let mut song = Song::default();
+        song.add_channel(ChannelKind::Synth(SynthKind::DwSampler));
+        song.channels[1].rack.modules[0].file.custom_data =
+            Some(crate::sample_cache::tests::dw_cstm(b"@L@\0Keys.sfz"));
+        let module = &song.channels[1].rack.modules[0];
+        let mut samples = SampleCache::default();
+        samples.load(&song, &|path| match path {
+            ContentPath::Shorthand { relative, .. } if relative.ends_with(".sfz") => {
+                Some(b"<region> sample=a.wav key=60\n<region> sample=b.wav key=72".to_vec())
+            }
+            _ => Some(wav(&[0, 3000, -3000, 0])),
+        });
+        let mut screen = Offscreen::new();
+        for (zone, expected) in [(None, 0), (Some(1), 1), (None, 1), (Some(0), 0)] {
+            screen.frame(vec![], &mut |ui, _| {
+                post_image(ui, module, &samples, zone);
+                let posted = ui
+                    .data(|d| d.get_temp::<Posted>(image_id(ui, module)))
+                    .unwrap();
+                assert_eq!(posted.identity.zone, expected);
+            });
+        }
+    }
+
+    #[test]
     fn an_unchanged_pcm_reuses_its_image_job_and_a_sample_pick_replaces_it() {
         let mut song = Song::default();
         song.add_channel(ChannelKind::Synth(SynthKind::DwSampler));
@@ -1783,13 +1941,13 @@ mod tests {
         let mut first = None;
         screen.frame(vec![], &mut |ui, _| {
             let module = &song.channels[index].rack.modules[0];
-            post_image(ui, module, &samples);
+            post_image(ui, module, &samples, None);
             first = ui.data(|d| d.get_temp::<Posted>(image_id(ui, module)));
         });
         let first = first.unwrap();
         screen.frame(vec![], &mut |ui, _| {
             let module = &song.channels[index].rack.modules[0];
-            post_image(ui, module, &samples);
+            post_image(ui, module, &samples, None);
             let again = ui
                 .data(|d| d.get_temp::<Posted>(image_id(ui, module)))
                 .unwrap();
@@ -1805,7 +1963,7 @@ mod tests {
         samples.load(&song, &|_| Some(wav(&[3000, 0, -3000, 0])));
         screen.frame(vec![], &mut |ui, _| {
             let module = &song.channels[index].rack.modules[0];
-            post_image(ui, module, &samples);
+            post_image(ui, module, &samples, None);
             let second = ui
                 .data(|d| d.get_temp::<Posted>(image_id(ui, module)))
                 .unwrap();
@@ -1815,7 +1973,7 @@ mod tests {
         song.channels[index].rack.modules[0].file.custom_data = None;
         screen.frame(vec![], &mut |ui, _| {
             let module = &song.channels[index].rack.modules[0];
-            post_image(ui, module, &samples);
+            post_image(ui, module, &samples, None);
             assert!(
                 ui.data(|d| d.get_temp::<Posted>(image_id(ui, module)))
                     .is_none()

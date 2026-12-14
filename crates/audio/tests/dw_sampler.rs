@@ -7,7 +7,8 @@ use honeydew_audio::ProcessContext;
 use honeydew_audio::dw_sampler::{
     DwSampler, DwZone, IMG_AUDITION, IMG_AUDITION_TIME, IMG_COARSE, IMG_ENABLE, IMG_FORM,
     IMG_FORM_MIX, IMG_FREQ_MODE, IMG_LEVEL_CURVE, IMG_LEVEL_SCALE, IMG_LOOP, IMG_MIX, IMG_SCALE,
-    IMG_SHARP, IMG_SHORT_LOOP, IMG_SPEED, IMG_TIME, PARAMS, VOICES, img_scale, img_speed,
+    IMG_SHARP, IMG_SHORT_LOOP, IMG_SPEED, IMG_TIME, ImgPlayback, PARAMS, VOICES, img_scale,
+    img_speed,
 };
 use honeydew_audio::dwp::{Midi, Zone};
 use honeydew_audio::instrument::Instrument;
@@ -1053,6 +1054,94 @@ fn img_sampler(data: Arc<SampleData>) -> DwSampler {
     )]);
     dw.set_parameter(IMG_ENABLE, 1.0);
     dw
+}
+
+#[test]
+fn img_playback_wraps_with_the_audible_region_and_tracks_speed() {
+    // The final quarter of a second contains 125 ms of tone followed by 125 ms of silence.
+    let mut data = sine(440.0, 48_000, 1.0).left.to_vec();
+    data[42_000..].fill(0.0);
+    let mut dw = img_sampler(sample(48_000, data));
+    dw.set_parameter(IMG_TIME, 1.0);
+    dw.set_parameter(IMG_SHORT_LOOP, 1.0);
+    dw.note_on(72, 1.0, 0.5);
+    let cursor = |dw: &DwSampler| ImgPlayback::read(dw.analysis()).unwrap();
+    for _ in 0..2 {
+        let tone = render(&mut dw, 6000).0;
+        assert_eq!(cursor(&dw).short_loop, Some((0.75, 1.0)));
+        assert_eq!(cursor(&dw).position, 0.875);
+        assert!(tone[2000..4000].iter().any(|v| v.abs() > 0.01));
+        let silence = render(&mut dw, 6000).0;
+        assert_eq!(cursor(&dw).position, 0.75);
+        assert!(silence[2000..4000].iter().all(|v| v.abs() < 0.001));
+    }
+    dw.set_parameter(IMG_COARSE, 0.625); // 2x
+    render(&mut dw, 3000);
+    assert_eq!(cursor(&dw).position, 0.875);
+    dw.set_parameter(IMG_SPEED, 0.0);
+    render(&mut dw, 3000);
+    assert_eq!(cursor(&dw).position, 0.875);
+    dw.reset();
+    assert!(ImgPlayback::read(dw.analysis()).is_none());
+}
+
+#[test]
+fn img_reverse_cursor_is_relative_to_the_trimmed_zone_at_its_own_sample_rate() {
+    let mut dw = sampler(vec![zone(
+        sample(24_000, vec![0.4; 32_000]),
+        Zone {
+            offset: 4000,
+            end: 28_000,
+            root: 60,
+            ..Zone::default()
+        },
+    )]);
+    dw.set_parameter(IMG_ENABLE, 1.0);
+    dw.set_parameter(8, 1.0); // Reverse
+    dw.set_setting(IMG_AUDITION, 61.0);
+    render(&mut dw, 6000);
+    let play = ImgPlayback::read(dw.analysis()).unwrap();
+    assert!(play.audition);
+    assert_eq!(play.short_loop, Some((0.75, 1.0)));
+    assert!((play.position - 0.875).abs() < 1.0 / 24_000.0);
+    render(&mut dw, 6000);
+    assert!(ImgPlayback::read(dw.analysis()).unwrap().position > 0.999);
+}
+
+#[test]
+fn img_cursor_follows_the_latest_held_zone_even_after_voice_reuse() {
+    let mut dw = sampler(
+        [60, 62, 64]
+            .into_iter()
+            .map(|key| {
+                zone(
+                    dc(0.25, 4800),
+                    Zone {
+                        root: key,
+                        key_low: key,
+                        key_high: key,
+                        ..Zone::default()
+                    },
+                )
+            })
+            .collect(),
+    );
+    dw.set_parameter(IMG_ENABLE, 1.0);
+    dw.set_parameter(IMG_SHORT_LOOP, 1.0);
+    dw.note_on(60, 1.0, 0.5);
+    dw.note_on(62, 1.0, 0.5);
+    dw.note_off(60);
+    render(&mut dw, 6000);
+    let play = ImgPlayback::read(dw.analysis()).unwrap();
+    assert_eq!(play.zone, 1);
+    assert_eq!(play.short_loop, Some((0.0, 1.0)));
+    assert_eq!(play.position, 0.25);
+    dw.note_on(64, 1.0, 0.5);
+    render(&mut dw, 256);
+    assert_eq!(ImgPlayback::read(dw.analysis()).unwrap().zone, 2);
+    dw.note_off(64);
+    render(&mut dw, 256);
+    assert_eq!(ImgPlayback::read(dw.analysis()).unwrap().zone, 1);
 }
 
 #[test]
