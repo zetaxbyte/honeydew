@@ -23,6 +23,7 @@ use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use eframe::egui::{Align2, Color32, Context, Id, Rect, Response, Ui, vec2};
+use honeydew_audio::dw_sampler::{IMG_ENABLE, IMG_SHORT_LOOP};
 
 use crate::icons::IconId;
 use crate::metrics::{FontSize, Metrics};
@@ -831,6 +832,19 @@ pub fn show(
                 let value = value!();
                 let response = widgets::text_button(ui, cx, &c);
                 press(ui, &response, true, value)
+            }
+            Widget::TextToggle
+                if module.type_id == 1
+                    && matches!(leaf.param, Some(IMG_ENABLE | IMG_SHORT_LOOP)) =>
+            {
+                // IMG reads automation at the midpoint. Leave fractional values alone until a tap.
+                let value = value!();
+                let mut on = f32::from(*value >= 0.5);
+                let changed = widgets::text_toggle(ui, cx, &c, &mut on).changed();
+                if changed {
+                    *value = on;
+                }
+                changed
             }
             Widget::TextToggle => widgets::text_toggle(ui, cx, &c, value!()).changed(),
             Widget::Tabs => {

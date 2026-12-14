@@ -32,6 +32,7 @@ use crate::song::{
     DrumKit, Event, KeyboardState, Lane, LaneKind, MetaState, MidiSend, Modulation, ModuleInstance,
     PPQ, Raw, RawChunk, SamplerSlot, SendState, Song, SynthKind, TimeSig,
 };
+use honeydew_audio::dw_sampler::IMG_ENABLE;
 use honeydew_audio::dwp::Cstm;
 
 /// The memory every file may use whatever its size.
@@ -760,6 +761,10 @@ impl Reader {
             .filter(|&id| params::module_spec(id).is_some())
             .ok_or_else(|| FlmError::new(&chunk.path, FlmErrorKind::BadValue))?;
         let mut module = ModuleInstance::new(type_id, 0);
+        // Older DW projects and presets must bypass IMG unless PRMS explicitly enables it.
+        if type_id == SynthKind::DwSampler.type_id() {
+            module.params[IMG_ENABLE] = 0.0;
+        }
         // The module, its params and its three default strings.
         let cost = 2 * size_of::<ModuleInstance>() + 4 * module.params.len() + 64;
         self.charge(cost, &chunk.path)?;

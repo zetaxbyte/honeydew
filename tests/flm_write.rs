@@ -1035,6 +1035,7 @@ fn dw_sampler_img_controls_and_automation_survive_projects_and_presets() {
         0.9,
         0.0,
         1.0,
+        0.75,
     ]);
     // Keep the source sample attached to the same instrument alongside the IMG controls.
     module.file.custom_data = Some(
@@ -1050,7 +1051,7 @@ fn dw_sampler_img_controls_and_automation_survive_projects_and_presets() {
         .concat(),
     );
     let expected = module.clone();
-    for (param, value) in (34..=49).zip([
+    for (param, value) in (34..=50).zip([
         0.6,
         0.5,
         0.25,
@@ -1067,6 +1068,7 @@ fn dw_sampler_img_controls_and_automation_survive_projects_and_presets() {
         0.7,
         1.0,
         1.0,
+        0.3,
     ]) {
         channel
             .add_automation_lane(AutomationTarget {
@@ -1087,8 +1089,8 @@ fn dw_sampler_img_controls_and_automation_survive_projects_and_presets() {
     assert_eq!(module.file.custom_data, expected.file.custom_data);
     // Automation is stored as a rounded u16 fraction; .5 and .25 are between representable values.
     let lanes = &loaded.channels[1].lanes[1..];
-    assert_eq!(lanes.len(), 16);
-    for ((lane, original), param) in lanes.iter().zip(&song.channels[1].lanes[1..]).zip(34..=49) {
+    assert_eq!(lanes.len(), 17);
+    for ((lane, original), param) in lanes.iter().zip(&song.channels[1].lanes[1..]).zip(34..=50) {
         let Event::Automation { value, .. } = original.clips[0].events[0] else {
             panic!("automation")
         };
@@ -1155,6 +1157,7 @@ fn an_older_dw_sampler_keeps_its_34_params_and_bypasses_img() {
         0.0,
         0.0,
         0.0,
+        0.5,
     ]);
 
     let bytes = write_preset(&legacy).unwrap();
@@ -1386,7 +1389,8 @@ fn an_older_four_control_img_preset_keeps_its_controls_and_adds_neutral_detail_c
     let mut song = Song::default();
     song.add_channel(ChannelKind::Synth(SynthKind::DwSampler));
     let module = &mut song.channels[1].rack.modules[0];
-    let defaults = module.params.clone();
+    let mut defaults = module.params.clone();
+    defaults[48] = 0.0; // No saved IMG Enable in this preset.
     module.params.truncate(38);
     module.params[34..].copy_from_slice(&[0.2, 0.4, 0.8, 1.0]);
     let preset = read_preset(&write_preset(module).unwrap(), Some(1)).unwrap();
@@ -1410,8 +1414,7 @@ fn an_older_fourteen_control_img_defaults_disabled_and_short_loop_off() {
     module.params[47] = 0.7;
     let legacy = module.clone();
     let mut want = legacy.params.clone();
-    want.push(0.0);
-    want.push(0.0);
+    want.extend_from_slice(&[0.0, 0.0, 0.5]);
 
     let bytes = write_preset(&legacy).unwrap();
     let prms = honeydew::flm::chunk::ChunkIter::new(&bytes, "")
@@ -1441,7 +1444,7 @@ fn an_older_img_project_defaults_short_loop_to_off() {
     module.params.truncate(49);
     let legacy = module.clone();
     let mut want = legacy.params.clone();
-    want.push(0.0);
+    want.extend_from_slice(&[0.0, 0.5]);
 
     let bytes = write_preset(&legacy).unwrap();
     let prms = honeydew::flm::chunk::ChunkIter::new(&bytes, "")
@@ -1455,6 +1458,28 @@ fn an_older_img_project_defaults_short_loop_to_off() {
     );
     assert_eq!(read_preset(&bytes, Some(1)).unwrap().params, want);
     let rack = read_rack(&write_rack(&[legacy]).unwrap(), &mut 1).unwrap();
+    assert_eq!(rack[0].params, want);
+    let loaded = read(&write(&song).unwrap()).unwrap();
+    assert_eq!(loaded.channels[1].rack.modules[0].params, want);
+    assert_eq!(read(&write(&loaded).unwrap()).unwrap(), loaded);
+}
+
+#[test]
+fn an_older_img_short_loop_keeps_its_fixed_250_ms_length() {
+    use honeydew::flm::{read_preset, read_rack, write_preset, write_rack};
+
+    let mut song = Song::default();
+    song.add_channel(ChannelKind::Synth(SynthKind::DwSampler));
+    let module = &mut song.channels[1].rack.modules[0];
+    module.params.truncate(50);
+    module.params[34] = 0.4;
+    module.params[49] = 1.0;
+    let mut want = module.params.clone();
+    want.push(0.5);
+
+    let preset = read_preset(&write_preset(module).unwrap(), Some(1)).unwrap();
+    assert_eq!(preset.params, want);
+    let rack = read_rack(&write_rack(std::slice::from_ref(module)).unwrap(), &mut 1).unwrap();
     assert_eq!(rack[0].params, want);
     let loaded = read(&write(&song).unwrap()).unwrap();
     assert_eq!(loaded.channels[1].rack.modules[0].params, want);

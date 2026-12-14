@@ -263,8 +263,20 @@ const DW_SAMPLER: &[P] = &[
         }),
     ), // 46; neutral at centre, 1/4..4x
     P::cont("IMG Form Mix", 0.0, PERCENT_TIGHT), // 47
-    P::toggle("IMG Enable", 1.0),            // 48; new DW Samplers start with IMG processing enabled
-    P::toggle("IMG Short Loop", 0.0),        // 49; source region held by every piano-roll note
+    P::toggle("IMG Enable", 1.0), // 48; new DW Samplers start with IMG processing enabled
+    P::toggle("IMG Short Loop", 0.0), // 49; source region held by every piano-roll note
+    P::cont(
+        "IMG Loop Length",
+        0.5,
+        Display::Custom(|v| {
+            let seconds = dw_sampler::img_loop_seconds(v);
+            if seconds < 1.0 {
+                Fmt::new(if seconds < 0.1 { 1 } else { 0 }, " ms").apply(seconds * 1000.0)
+            } else {
+                Fmt::new(2, " s").apply(seconds)
+            }
+        }),
+    ), // 50; 250 ms at centre
 ];
 
 const IMG_CURVES: &[&str] = &["Block", "Cap", "Bell", "Linear", "Cubic", "Rise", "Fall"];

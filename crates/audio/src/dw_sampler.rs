@@ -20,7 +20,7 @@ mod img_synth;
 use img_synth::{Analyzer, Controls as ImgControls, HOP as IMG_ANALYSIS_HOP, Synthesis};
 
 /// The param count.
-pub const PARAMS: usize = 50;
+pub const PARAMS: usize = 51;
 /// Param defaults in index order.
 const DEFAULTS: [f32; PARAMS] = [
     1.0,
@@ -73,6 +73,7 @@ const DEFAULTS: [f32; PARAMS] = [
     0.0,
     0.0,
     0.0,
+    0.5,
 ];
 const ENABLE: usize = 0;
 const ATTACK: usize = 1;
@@ -134,13 +135,21 @@ pub const IMG_FORM_MIX: usize = 47;
 pub const IMG_ENABLE: usize = 48;
 /// Repeats a short region at Time for every played note, including piano-roll notes. It leaves Speed and Mix saved.
 pub const IMG_SHORT_LOOP: usize = 49;
+/// Duration of IMG's short loop, 15.6 ms..4 s on a logarithmic law, centred at 250 ms.
+pub const IMG_LOOP_LENGTH: usize = 50;
 /// Screen-only isolated spectrum audition: MIDI key + 1 starts or retunes it, 0 releases it. Never store in a project.
 pub const IMG_AUDITION: u32 = u32::MAX - 2;
 /// Screen-only normalized Time for the audition and Short Loop anchor, independent of saved IMG Time.
 pub const IMG_AUDITION_TIME: u32 = u32::MAX - 3;
-/// Duration in source seconds; zones shorter than this keep their original length. A quarter-second window
-/// preserves a short phrase instead of the old 40 ms buzz; Speed stretches its transport independently of pitch.
-pub const IMG_SHORT_SECONDS: f64 = 0.25;
+/// IMG short-loop duration in source seconds. The centre is 250 ms and the endpoints span 15.6 ms..4 s.
+pub fn img_loop_seconds(v: f32) -> f64 {
+    let v = if v.is_finite() {
+        v.clamp(0.0, 1.0)
+    } else {
+        0.5
+    };
+    (8.0 * f64::from(v) - 6.0).exp2()
+}
 /// Fixed-size editor telemetry, so audio-device analysis slots do not change after they are allocated.
 const IMG_PLAYBACK_LEN: usize = 6;
 /// The final streamed slot is reserved for the independent spectrum audition. Normal RAM polyphony stays 512.
@@ -552,28 +561,26 @@ impl ImgVoice {
     }
 }
 
-/// A short source window anchored at Time, clamped inside the playable zone without changing its metadata.
-fn short_region(zone: &Playable, time: f32, reverse: bool) -> (f64, f64) {
-    let (start, end) = zone.span;
-    let width = (f64::from(zone.sample.sample_rate()) * IMG_SHORT_SECONDS)
-        .round()
-        .max(1.0)
-        .min(end - start);
-    let distance = (end - start - 1.0).max(0.0) * f64::from(time);
-    let anchor = if reverse {
-        end - 1.0 - distance
-    } else {
-        start + distance
-    };
+/// The short loop in frames relative to the playable zone. The editor uses this same range at rest.
+pub fn img_loop_range(
+    frames: usize,
+    sample_rate: u32,
+    time: f32,
+    reverse: bool,
+    seconds: f64,
+) -> Range<usize> {
+    let width = ((f64::from(sample_rate) * seconds).round() as usize)
+        .max(1)
+        .min(frames);
+    let last = frames - width;
+    let distance = frames.saturating_sub(1) as f64 * f64::from(time.clamp(0.0, 1.0));
     let from = if reverse {
-        anchor + 1.0 - width
+        last as f64 - distance
     } else {
-        anchor
-    }
-    .clamp(start, end - width)
-    .floor()
-    .max(start);
-    (from, (from + width).min(end))
+        distance
+    };
+    let start = (from as usize).min(last);
+    start..start + width
 }
 
 fn map_img_position(
@@ -815,9 +822,9 @@ fn img_frame(
 ) -> ((f32, f32), bool) {
     let mode_changed = img.initialized
         && (img.short_loop != short
-            || img.looped != looped
             || img.ping_pong != ping_pong
-            || img.reverse != reverse);
+            || img.reverse != reverse
+            || (!short && img.looped != looped));
     if mode_changed {
         let mut replacement = ImgVoice::default();
         replacement.synth = img.synth;
@@ -832,6 +839,33 @@ fn img_frame(
         img.time = time;
         img.initialized = true;
         img.analysis_wait = 0;
+    } else if short {
+        if let (Some((start, end)), Some((a, b))) = (img.looped, looped) {
+            let width = end - start;
+            if width != b - a {
+                // A length edit keeps the fraction of the cycle in either direction, including sub-frame speeds.
+                let origin = if reverse { end - 1.0 } else { start };
+                let direction = if reverse { -1.0 } else { 1.0 };
+                let phase = ((img.source - origin) * direction).rem_euclid(width) / width;
+                let next_origin = if reverse { b - 1.0 } else { a };
+                img.source = next_origin + direction * phase * (b - a);
+                img.looped = looped;
+                img.seek_remaining = 0.0;
+                img.analysis_wait = 0;
+            } else if img.time != time {
+                img.seek_remaining = a - start;
+                if smooth >= 1.0
+                    || (smooth_large_jumps
+                        && img.seek_remaining.abs() > 0.1 * (zone.span.1 - zone.span.0))
+                {
+                    img.source += img.seek_remaining;
+                    img.looped = looped;
+                    img.seek_remaining = 0.0;
+                    img.analysis_wait = 0;
+                }
+            }
+        }
+        img.time = time;
     } else if img.time != time {
         let target = img_time_position(zone, time, reverse, short, looped);
         let current =
@@ -848,12 +882,24 @@ fn img_frame(
         img.time = time;
         img.ended = false;
     }
+
     if img.seek_remaining != 0.0 {
         let delta = img.seek_remaining * smooth;
-        img.source += delta;
         img.seek_remaining -= delta;
         if img.seek_remaining.abs() < 1e-6 {
             img.seek_remaining = 0.0;
+        }
+        if short && let (Some((start, _)), Some((a, b))) = (img.looped, looped) {
+            // Move the source and window together, even at zero Speed. Whole-frame bounds keep the
+            // interpolation at the seam identical for streamed and in-memory samples.
+            let remaining = img.seek_remaining.round();
+            img.source += a - remaining - start;
+            img.looped = Some((a - remaining, b - remaining));
+            if remaining == 0.0 {
+                img.seek_remaining = 0.0;
+            }
+        } else {
+            img.source += delta;
         }
     }
     let (left, right) = buffers;
@@ -866,9 +912,9 @@ fn img_frame(
             rings,
             voice_index,
             zone_index,
-            img_analysis_center(img.source, zone.span, reverse, looped),
+            img_analysis_center(img.source, zone.span, reverse, img.looped),
             reverse,
-            looped,
+            img.looped,
             ping_pong,
             left,
             right,
@@ -900,7 +946,7 @@ fn img_frame(
         } else {
             // After dragging to an uncached loop, the old spectrum belongs to a different region. Wait at
             // the new start without sounding the old region or advancing its replacement's cursor.
-            if short && mode_changed {
+            if short {
                 img.synth = Synthesis::default();
             }
             img.analysis_wait = 16;
@@ -914,7 +960,7 @@ fn img_frame(
     if !img.ended && img.synth.started() {
         let direction = if reverse { -1.0 } else { 1.0 };
         img.source += direction * source_step;
-        if looped.is_none() && map_img_position(img.source, zone.span, None, false).is_none() {
+        if img.looped.is_none() && map_img_position(img.source, zone.span, None, false).is_none() {
             img.ended = true;
             img.synth.silence();
         }
@@ -976,6 +1022,7 @@ struct Block {
     img_form_shift: f32,
     img_form_mix: f32,
     img_short_loop: bool,
+    img_loop_seconds: f64,
 }
 
 /// A stepped selector over `n + 1` items: trunc(n·v) in `f32`.
@@ -983,7 +1030,7 @@ fn step(v: f32, n: usize) -> usize {
     (v.clamp(0.0, 1.0) * n as f32) as usize
 }
 
-/// Enable (p0) is on at v ≥ 0.5.
+/// Enable (p0) and the IMG switches are on at v ≥ 0.5.
 fn on(v: f32) -> bool {
     v >= 0.5
 }
@@ -1172,7 +1219,7 @@ impl DwSampler {
         if !value.is_finite()
             || !(1.0..=128.0).contains(&value)
             || !on(self.params[ENABLE])
-            || !set(self.params[IMG_ENABLE])
+            || !on(self.params[IMG_ENABLE])
         {
             if previous.stage != Stage::Off {
                 previous.stage = Stage::Kill;
@@ -1269,7 +1316,7 @@ impl DwSampler {
             lfo_fade: lfo_attack_increment(p[LFO_ATTACK]),
             lfo_dest: step(p[LFO_DEST], 3),
             looping: set(p[LOOP]),
-            img_time: if set(p[IMG_SHORT_LOOP]) {
+            img_time: if on(p[IMG_SHORT_LOOP]) {
                 self.short_loop_time.unwrap_or(p[IMG_TIME]).clamp(0.0, 1.0)
             } else {
                 p[IMG_TIME].clamp(0.0, 1.0)
@@ -1277,7 +1324,7 @@ impl DwSampler {
             img_speed: img_speed(p[IMG_SPEED]) * img_coarse(p[IMG_COARSE]),
             img_frequency_scale: 2.0 * p[IMG_SCALE].clamp(0.0, 1.0),
             img_mix: p[IMG_MIX].clamp(0.0, 1.0),
-            img_enabled: set(p[IMG_ENABLE]),
+            img_enabled: on(p[IMG_ENABLE]),
             img_smooth: if p[IMG_SMOOTH] == 0.0 {
                 1.0
             } else {
@@ -1292,7 +1339,8 @@ impl DwSampler {
             img_frequency_mode: img_menu(p[IMG_FREQ_MODE], 3),
             img_form_shift: img_scale(p[IMG_FORM]),
             img_form_mix: p[IMG_FORM_MIX],
-            img_short_loop: set(p[IMG_SHORT_LOOP]),
+            img_short_loop: on(p[IMG_SHORT_LOOP]),
+            img_loop_seconds: img_loop_seconds(p[IMG_LOOP_LENGTH]),
         }
     }
 }
@@ -1318,17 +1366,18 @@ impl Instrument for DwSampler {
         if index == ENABLE && on(self.params[ENABLE]) && !on(value) {
             self.reset();
         }
-        if index == IMG_TIME {
-            // A direct Time edit or its automation supersedes the spectrum's temporary loop anchor.
-            self.short_loop_time = None;
-        }
         // IMG controls are normalized. Keep the original sampler's historical raw-value laws, while hostile
         // finite project/automation values cannot overflow new gain, sharpness, formant or frequency formulas.
-        self.params[index] = if index >= IMG_TIME {
+        let value = if index >= IMG_TIME {
             value.clamp(0.0, 1.0)
         } else {
             value
         };
+        // Stop re-applies the saved Time. Only a change (including automation) replaces the selection.
+        if index == IMG_TIME && self.params[index] != value {
+            self.short_loop_time = None;
+        }
+        self.params[index] = value;
     }
 
     // A note that arrives while Enable is off is ignored.
@@ -1510,7 +1559,15 @@ impl Instrument for DwSampler {
             let zone_gain = if block.looping { zone.zone.gain } else { 1.0 };
             let looped = zone.looped.filter(|_| block.looping && !voice.reverse);
             let img_loop = if img_short_loop {
-                Some(short_region(zone, img_time, voice.reverse))
+                let (start, end) = zone.span;
+                let region = img_loop_range(
+                    (end - start) as usize,
+                    sample.sample_rate(),
+                    img_time,
+                    voice.reverse,
+                    block.img_loop_seconds,
+                );
+                Some((start + region.start as f64, start + region.end as f64))
             } else {
                 match block.img_loop {
                     0 => zone.looped,

@@ -1,5 +1,6 @@
 //! Compact IMG faceplate. Native panel controls retain their gesture, automation and parameter menus.
 use eframe::egui::{Align2, Color32, Rect, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
+use honeydew_audio::dw_sampler::{IMG_ENABLE, IMG_SHORT_LOOP};
 
 use crate::metrics::FontSize;
 use crate::panels::{ModuleInstance, PanelState};
@@ -39,7 +40,7 @@ pub(super) fn paint(
     let panel = Rect::from_min_max(head.min, pos2(right, bottom));
     let painter = ui.painter();
     let u = cx.m.u(1.0);
-    let enabled = module.params.get(48).copied().unwrap_or(1.0) != 0.0;
+    let enabled = module.params.get(IMG_ENABLE).is_none_or(|&v| v >= 0.5);
     painter.rect_filled(panel, 0.0, BACK);
     painter.line_segment(
         [panel.left_top(), panel.left_bottom()],
@@ -81,7 +82,7 @@ pub(super) fn paint(
     );
     for &(id, rect) in controls.iter().filter(|(id, _)| *id > 60001) {
         if id == 60002 {
-            let on = module.params.get(49).copied().unwrap_or(1.0) != 0.0;
+            let on = module.params.get(IMG_SHORT_LOOP).is_some_and(|&v| v >= 0.5);
             painter.text(
                 rect.center(),
                 Align2::CENTER_CENTER,
@@ -100,6 +101,7 @@ pub(super) fn paint(
             61010 => (38, "smooth", true, Some(PINK)),
             61020 => (39, "C SPEED", false, None),
             61100 => (34, "TIME", false, None),
+            61110 => (50, "LEN", false, Some(CYAN)),
             61200 => (35, "F SPEED", false, Some(PINK)),
             61210 => (41, "sharp", true, Some(PINK)),
             62020 => (43, "GAIN SCALE", false, None),

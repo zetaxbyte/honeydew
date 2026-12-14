@@ -11,14 +11,48 @@ use crate::stream::{Cursor, Pcm};
 pub const WIDTH: usize = 192;
 pub const HEIGHT: usize = 96;
 const WINDOW: usize = 1024;
+const BINS: usize = WINDOW / 2 + 1;
 
 /// Row-major intensity, high frequencies at the top, over −80…0 dB. The dimensions and work are fixed regardless
 /// of sample length; the image is an overview of sampled windows, not an exhaustive analysis of every frame.
 #[derive(Clone, Debug)]
 pub struct Image {
     pub levels: Vec<u8>,
+    /// Strongest local peak in Hz at each `levels` index, or zero without a peak above the −80 dB floor.
+    pub frequencies: Vec<f32>,
     pub low_hz: f32,
     pub high_hz: f32,
+}
+
+/// Check both neighbours across row boundaries so the flank of a louder peak cannot become a new tone.
+fn peak_hz(power: &[f64; BINS], bins: Range<usize>, bin_hz: f64) -> f32 {
+    const FLOOR: f64 = 1e-4 * WINDOW as f64 / 4.0;
+    let Some(k) = bins
+        .filter(|&k| {
+            power[k] > FLOOR * FLOOR
+                && power[k] > power[k - 1]
+                && (k == BINS - 1 || power[k] >= power[k + 1])
+        })
+        .max_by(|&i, &j| power[i].total_cmp(&power[j]))
+    else {
+        return 0.0;
+    };
+    // The vertex of a parabola through three log powers gives a fractional FFT bin. A real channel's
+    // spectrum is symmetric around Nyquist, so a peak there is already centred.
+    let delta = if k == BINS - 1 {
+        0.0
+    } else {
+        let a = power[k - 1].max(f64::MIN_POSITIVE).ln();
+        let b = power[k].ln();
+        let c = power[k + 1].max(f64::MIN_POSITIVE).ln();
+        let curvature = a - 2.0 * b + c;
+        if curvature < -1e-12 {
+            (0.5 * (a - c) / curvature).clamp(-0.5, 0.5)
+        } else {
+            0.0
+        }
+    };
+    ((k as f64 + delta) * bin_hz) as f32
 }
 
 /// Builds an overview of `range`, clipped to `pcm`. Cancellation is checked between windows. On the browser only
@@ -59,6 +93,7 @@ pub fn render_view(
     let window: [f64; WINDOW] = std::array::from_fn(|i| {
         0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / WINDOW as f64).cos()
     });
+    let bin_hz = f64::from(pcm.sample_rate()) / WINDOW as f64;
     let high_hz = pcm.sample_rate() as f32 / 2.0;
     let low_hz = (pcm.sample_rate() as f32 / WINDOW as f32)
         .max(20.0)
@@ -80,6 +115,7 @@ pub fn render_view(
     });
     let mut image = Image {
         levels: vec![0; WIDTH * HEIGHT],
+        frequencies: vec![0.0; WIDTH * HEIGHT],
         low_hz,
         high_hz,
     };
@@ -119,22 +155,24 @@ pub fn render_view(
             im[i] = f64::from(right[i]) * window[i];
         }
         fft(&mut re, &mut im);
+        let powers: [f64; BINS] = std::array::from_fn(|k| {
+            let mirror = (WINDOW - k) % WINDOW;
+            let lr = 0.5 * (re[k] + re[mirror]);
+            let li = 0.5 * (im[k] - im[mirror]);
+            let rr = 0.5 * (im[k] + im[mirror]);
+            let ri = 0.5 * (re[mirror] - re[k]);
+            (lr * lr + li * li + rr * rr + ri * ri) * 0.5
+        });
         for y in 0..HEIGHT {
             let low = edges[y + 1].min(WINDOW / 2);
             let high = edges[y].max(low + 1);
-            let power = (low..high)
-                .map(|k| {
-                    let mirror = (WINDOW - k) % WINDOW;
-                    let lr = 0.5 * (re[k] + re[mirror]);
-                    let li = 0.5 * (im[k] - im[mirror]);
-                    let rr = 0.5 * (im[k] + im[mirror]);
-                    let ri = 0.5 * (re[mirror] - re[k]);
-                    (lr * lr + li * li + rr * rr + ri * ri) * 0.5
-                })
-                .fold(0.0_f64, f64::max);
+            let power = powers[low..high].iter().copied().fold(0.0_f64, f64::max);
             let magnitude = power.sqrt() * (4.0 / WINDOW as f64);
             let db = 20.0 * magnitude.max(1e-10).log10();
-            image.levels[y * WIDTH + x] = ((db + 80.0) / 80.0 * 255.0).clamp(0.0, 255.0) as u8;
+            let index = y * WIDTH + x;
+            image.levels[index] = ((db + 80.0) / 80.0 * 255.0).clamp(0.0, 255.0) as u8;
+
+            image.frequencies[index] = peak_hz(&powers, low..high, bin_hz);
         }
     }
     Some(image)
@@ -163,8 +201,8 @@ mod tests {
     #[test]
     fn the_brightest_band_tracks_source_frequency_even_with_opposite_stereo_phase() {
         for (frequency, opposite) in [
-            (1500.0, false),
-            (1500.0, true),
+            (1503.0, false),
+            (1503.0, true),
             (8000.0, false),
             (12_000.0, false),
         ] {
@@ -180,6 +218,13 @@ mod tests {
                 "{frequency}: {hz}"
             );
             assert!(image.levels[y * WIDTH + WIDTH / 2] > 210);
+            assert_eq!(image.levels.len(), WIDTH * HEIGHT);
+            assert_eq!(image.frequencies.len(), image.levels.len());
+            let measured = image.frequencies[y * WIDTH + WIDTH / 2];
+            assert!(
+                (measured - frequency).abs() < frequency * 0.003,
+                "refined {frequency} Hz as {measured} Hz, opposite stereo {opposite}"
+            );
         }
     }
 
@@ -198,8 +243,24 @@ mod tests {
                 .iter()
                 .all(|&v| v == 0)
         );
+        assert!(
+            render(&pcm, 0..17, || false)
+                .unwrap()
+                .frequencies
+                .iter()
+                .all(|&hz| hz == 0.0)
+        );
         assert!(render(&pcm, 17..17, || false).is_none());
         assert!(render(&pcm, 0..17, || true).is_none());
+        let calls = std::cell::Cell::new(0);
+        assert!(
+            render(&pcm, 0..17, || {
+                let count = calls.get();
+                calls.set(count + 1);
+                count >= 3
+            })
+            .is_none()
+        );
     }
 
     #[test]
@@ -279,5 +340,6 @@ mod tests {
         let disk_image = render(&disk, 1000..7000, || false).unwrap();
         std::fs::remove_file(path).unwrap();
         assert_eq!(ram_image.levels, disk_image.levels);
+        assert_eq!(ram_image.frequencies, disk_image.frequencies);
     }
 }

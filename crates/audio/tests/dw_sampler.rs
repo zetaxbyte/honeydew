@@ -6,9 +6,9 @@ use std::sync::Arc;
 use honeydew_audio::ProcessContext;
 use honeydew_audio::dw_sampler::{
     DwSampler, DwZone, IMG_AUDITION, IMG_AUDITION_TIME, IMG_COARSE, IMG_ENABLE, IMG_FORM,
-    IMG_FORM_MIX, IMG_FREQ_MODE, IMG_LEVEL_CURVE, IMG_LEVEL_SCALE, IMG_LOOP, IMG_MIX, IMG_SCALE,
-    IMG_SHARP, IMG_SHORT_LOOP, IMG_SPEED, IMG_TIME, ImgPlayback, PARAMS, VOICES, img_scale,
-    img_speed,
+    IMG_FORM_MIX, IMG_FREQ_MODE, IMG_LEVEL_CURVE, IMG_LEVEL_SCALE, IMG_LOOP, IMG_LOOP_LENGTH,
+    IMG_MIX, IMG_SCALE, IMG_SHARP, IMG_SHORT_LOOP, IMG_SMOOTH, IMG_SPEED, IMG_TIME, ImgPlayback,
+    PARAMS, VOICES, img_loop_seconds, img_scale, img_speed,
 };
 use honeydew_audio::dwp::{Midi, Zone};
 use honeydew_audio::instrument::Instrument;
@@ -1086,6 +1086,218 @@ fn img_playback_wraps_with_the_audible_region_and_tracks_speed() {
 }
 
 #[test]
+fn img_loop_length_controls_the_audible_wrap_in_both_directions() {
+    // The last 125 ms is half tone, half silence. The shorter loop should always wrap there.
+    let mut wave = sine(750.0, 48_000, 1.0).left.to_vec();
+    wave[45_000..].fill(0.0);
+    let data = sample(48_000, wave);
+    for reverse in [false, true] {
+        let mut dw = img_sampler(data.clone());
+        dw.set_parameter(8, f32::from(reverse));
+        dw.set_parameter(IMG_TIME, if reverse { 0.0 } else { 1.0 });
+        dw.set_parameter(IMG_SHORT_LOOP, 1.0);
+        dw.set_parameter(IMG_LOOP_LENGTH, 0.375);
+        dw.note_on(72, 1.0, 0.5);
+        for (coarse, half) in [(0.5, 3000), (0.625, 1500)] {
+            dw.set_parameter(IMG_COARSE, coarse);
+            for (first, phase) in [(true, 3000.0), (false, 0.0)] {
+                let out = render(&mut dw, half).0;
+                let audible = out[half * 3 / 5..half * 4 / 5]
+                    .iter()
+                    .any(|v| v.abs() > 0.01);
+                assert_eq!(
+                    audible,
+                    first != reverse,
+                    "reverse={reverse}, coarse={coarse}"
+                );
+                let cursor = ImgPlayback::read(dw.analysis()).unwrap();
+                assert_eq!(cursor.short_loop, Some((0.875, 1.0)));
+                let frame = if reverse {
+                    47_999.0 - phase
+                } else {
+                    42_000.0 + phase
+                };
+                assert!((cursor.position * RATE - frame).abs() < 0.1, "{cursor:?}");
+            }
+        }
+
+        // Change the held note's window, then ask for more than the whole playable zone.
+        for (length, start) in [(0.625, 0.5), (1.0, 0.0)] {
+            dw.set_parameter(IMG_LOOP_LENGTH, length);
+            render(&mut dw, 512);
+            let cursor = ImgPlayback::read(dw.analysis()).unwrap();
+            assert_eq!(cursor.short_loop, Some((start, 1.0)));
+            assert!((start..1.0).contains(&cursor.position));
+        }
+    }
+}
+
+#[test]
+fn img_smooth_moves_the_short_loop_without_restarting_its_phase() {
+    let mut wave = sine(750.0, 48_000, 1.0).left.to_vec();
+    wave[24_000..].fill(0.0);
+    let data = sample(48_000, wave);
+    for reverse in [false, true] {
+        let mut dw = img_sampler(data.clone());
+        dw.set_parameter(8, f32::from(reverse));
+        dw.set_parameter(IMG_TIME, 0.125);
+        dw.set_parameter(IMG_SHORT_LOOP, 1.0);
+        dw.set_parameter(IMG_LOOP_LENGTH, 0.375);
+        play(&mut dw, 60, 1.0, 1500);
+        let state = |dw: &DwSampler| {
+            let cursor = ImgPlayback::read(dw.analysis()).unwrap();
+            let (start, end) = cursor.short_loop.unwrap();
+            assert!(((end - start) * RATE - 6000.0).abs() < 0.1);
+            // Report the anchor and playback phase in the direction of playback.
+            if reverse {
+                (1.0 - end, (end - cursor.position) * RATE - 1.0)
+            } else {
+                (start, (cursor.position - start) * RATE)
+            }
+        };
+        dw.set_parameter(IMG_SPEED, 0.0);
+        let frozen = state(&dw);
+        render(&mut dw, 1024);
+        assert_eq!(state(&dw), frozen);
+        assert!((frozen.1 - 1500.0).abs() < 0.1);
+
+        // Even at zero Speed the window can travel across the sample to a new spectrum.
+        dw.set_parameter(IMG_SMOOTH, 0.4);
+        dw.set_parameter(IMG_TIME, 0.625);
+        let early = render(&mut dw, 512).0;
+        let (anchor, phase) = state(&dw);
+        assert!(frozen.0 < anchor && anchor < 0.625);
+        assert!((phase - frozen.1).abs() < 0.1);
+        let late = render(&mut dw, 16_384).0;
+        let (moved, phase) = state(&dw);
+        assert!((0.60..=0.626).contains(&moved), "anchor={moved}");
+        assert!((phase - frozen.1).abs() < 0.1);
+        assert_eq!(early.iter().any(|s| s.abs() > 0.1), !reverse);
+        assert_eq!(late[16_000..].iter().any(|s| s.abs() > 0.1), reverse);
+
+        // Above midpoint, small edits still glide while playback advances. A large jump snaps.
+        dw.set_parameter(IMG_SPEED, 0.5);
+        dw.set_parameter(IMG_SMOOTH, 0.6);
+        dw.set_parameter(IMG_TIME, 0.5625);
+        render(&mut dw, 512);
+        let (anchor, phase) = state(&dw);
+        assert!(0.5625 < anchor && anchor < moved);
+        assert!((phase - 2012.0).abs() < 0.1);
+        dw.set_parameter(IMG_TIME, 0.125);
+        render(&mut dw, 512);
+        assert!((state(&dw).0 - 0.125).abs() <= 1.1 / RATE);
+    }
+}
+
+#[test]
+fn img_smooth_seeks_a_frozen_one_shot_into_silence_and_back() {
+    let mut wave = sine(750.0, 48_000, 1.0).left.to_vec();
+    wave[24_000..].fill(0.0);
+    let mut dw = img_sampler(sample(48_000, wave));
+    dw.set_parameter(IMG_LOOP, 1.0 / 3.0); // One shot
+    dw.set_parameter(IMG_SPEED, 0.0);
+    dw.set_parameter(IMG_SMOOTH, 0.25);
+    dw.set_parameter(IMG_TIME, 0.125);
+    let position = |dw: &DwSampler| {
+        let cursor = ImgPlayback::read(dw.analysis()).unwrap();
+        assert_eq!(cursor.short_loop, None);
+        cursor.position
+    };
+    play(&mut dw, 60, 1.0, 1024);
+    let start = position(&dw);
+    dw.set_parameter(IMG_TIME, 0.75);
+    let early = render(&mut dw, 512).0;
+    assert!(start < position(&dw) && position(&dw) < 0.5);
+    assert!(early.iter().any(|s| s.abs() > 0.1));
+    let late = render(&mut dw, 12_288).0;
+    assert!((position(&dw) - 0.75).abs() < 0.005);
+    assert!(late[11_776..].iter().all(|s| s.abs() < 0.001));
+
+    dw.set_parameter(IMG_TIME, 0.125);
+    let back = render(&mut dw, 12_288).0;
+    assert!((position(&dw) - start).abs() < 0.005);
+    assert!(back[11_776..].iter().any(|s| s.abs() > 0.1));
+}
+
+#[test]
+fn img_resizing_a_playing_short_loop_preserves_fractional_phase_in_both_directions() {
+    let data = dc(0.25, 48_000);
+    for reverse in [false, true] {
+        // At quarter speed these stop 750.25 frames into the loop and 0.25 frames before wrap.
+        for elapsed in [3001, 11_999] {
+            let mut dw = img_sampler(data.clone());
+            dw.set_parameter(8, f32::from(reverse));
+            dw.set_parameter(IMG_SHORT_LOOP, 1.0);
+            dw.set_parameter(IMG_SPEED, 0.25);
+            dw.set_parameter(IMG_LOOP_LENGTH, 0.25); // 3000 source frames
+            play(&mut dw, 60, 1.0, elapsed);
+            let mut phase = elapsed as f32 * 0.25 / 3000.0;
+            for (length, width) in [(0.375, 6000.0), (0.25, 3000.0)] {
+                dw.set_parameter(IMG_LOOP_LENGTH, length);
+                render(&mut dw, 3);
+                phase = (phase + 0.75 / width).fract();
+                let cursor = ImgPlayback::read(dw.analysis()).unwrap();
+                let (start, end) = cursor.short_loop.unwrap();
+                assert!(((end - start) * RATE - width).abs() < 0.05);
+                let expected = if reverse {
+                    RATE - 1.0 - phase * width
+                } else {
+                    phase * width
+                };
+                assert!(
+                    (cursor.position * RATE - expected).abs() < 0.05,
+                    "reverse={reverse}, elapsed={elapsed}, expected={expected}, {cursor:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn img_retargeting_a_resident_loop_keeps_the_oscillator_running() {
+    // Both 250 ms windows contain 375 complete cycles. Move at a peak, where restarting the
+    // oscillator from the new window's zero crossing would cause a discontinuity.
+    let mut dw = img_sampler(sine(1500.0, 48_000, 1.0));
+    dw.set_parameter(IMG_SHORT_LOOP, 1.0);
+    dw.set_parameter(IMG_SPEED, 0.0);
+    let before = play(&mut dw, 60, 1.0, 1032);
+    dw.set_parameter(IMG_TIME, 1.0);
+    let after = render(&mut dw, 32).0;
+    let cursor = ImgPlayback::read(dw.analysis()).unwrap();
+    assert_eq!(cursor.position, 0.75);
+    assert!(before[1000].abs() > 0.5);
+    for (a, b) in before[1000..].iter().zip(after) {
+        assert!((a - b).abs() < 0.001, "previous cycle {a}, new cycle {b}");
+    }
+}
+
+#[test]
+fn img_loop_length_leaves_ordinary_sample_loops_unchanged() {
+    let data = sine(375.0, 48_000, 1.0);
+    let capture = |length| {
+        let mut dw = sampler(vec![zone(
+            data.clone(),
+            Zone {
+                root: 60,
+                loop_mode: 2,
+                loop_start: 6000,
+                loop_end: 12_000,
+                ..Zone::default()
+            },
+        )]);
+        dw.set_parameter(IMG_ENABLE, 1.0);
+        dw.set_parameter(IMG_LOOP_LENGTH, length);
+        let out = play(&mut dw, 60, 1.0, 8192);
+        let cursor = ImgPlayback::read(dw.analysis()).unwrap();
+        assert_eq!(cursor.short_loop, None);
+        assert!((0.125..0.25).contains(&cursor.position));
+        assert!(out[7000..].iter().any(|s| s.abs() > 0.1));
+        (out, cursor)
+    };
+    assert_eq!(capture(0.0), capture(1.0));
+}
+
+#[test]
 fn img_reverse_cursor_is_relative_to_the_trimmed_zone_at_its_own_sample_rate() {
     let mut dw = sampler(vec![zone(
         sample(24_000, vec![0.4; 32_000]),
@@ -1187,16 +1399,23 @@ fn spectrum_loop_anchor_drives_piano_notes_and_the_hold_audition_until_time_is_e
     let stopped = render(&mut audition, 1024).0;
     assert!(stopped[100..].iter().all(|&sample| sample == 0.0));
 
-    // An explicit Time edit supersedes the temporary spectrum anchor.
+    // Reapplying the saved Time on Stop keeps the selection. Moving Time supersedes it.
     audition.set_parameter(IMG_SHORT_LOOP, 1.0);
     audition.set_parameter(IMG_TIME, 0.0);
-    assert_eq!(play(&mut audition, 60, 1.0, 4096), render_at(None));
+    assert_eq!(play(&mut audition, 60, 1.0, 4096), selected);
+    audition.reset();
+    audition.set_parameter(IMG_TIME, 0.125);
+    assert_eq!(play(&mut audition, 60, 1.0, 4096), render_at(Some(0.125)));
 }
 
 #[test]
 fn img_control_laws_have_neutral_centres_and_finite_endpoints() {
     assert_eq!([0.0, 0.5, 1.0].map(img_speed), [0.0, 1.0, 4.0]);
     assert_eq!([0.0, 0.5, 1.0].map(img_scale), [0.25, 1.0, 4.0]);
+    assert_eq!(
+        [0.0, 0.375, 0.5, 0.625, 1.0].map(img_loop_seconds),
+        [0.015625, 0.125, 0.25, 0.5, 4.0]
+    );
     assert_eq!((img_speed(f32::NAN), img_scale(f32::INFINITY)), (1.0, 1.0));
 }
 
@@ -1233,6 +1452,8 @@ fn img_disable_bypasses_all_processing_and_preserves_the_original_short_loop() {
             (IMG_FREQ_MODE, 0.0),
             (IMG_FORM, 1.0),
             (IMG_FORM_MIX, 1.0),
+            (IMG_SHORT_LOOP, 1.0),
+            (IMG_LOOP_LENGTH, 0.0),
             (IMG_ENABLE, 0.0),
         ] {
             bypassed.set_parameter(param, value);
@@ -1267,20 +1488,45 @@ fn img_enable_can_switch_a_held_note_to_dw_and_restore_its_saved_img_settings() 
 }
 
 #[test]
-fn img_enable_matches_the_native_text_toggle_at_any_nonzero_value() {
+fn img_enable_and_short_loop_switch_at_the_midpoint() {
     let data = sample(
         48_000,
         (0..48_000)
             .map(|i| if i < 24_000 { 0.25 } else { -0.5 })
             .collect(),
     );
-    for (value, expected) in [(0.0, 0.25), (0.01, -0.5), (0.5, -0.5), (1.0, -0.5)] {
+    for value in [0.0, 0.01, 0.4999, 0.5, 1.0] {
+        let enabled = value >= 0.5;
+        let expected = if enabled { -0.5 } else { 0.25 };
         let mut dw = img_sampler(data.clone());
         dw.set_parameter(IMG_TIME, 0.75);
         dw.set_parameter(IMG_SPEED, 0.0);
         dw.set_parameter(IMG_MIX, 1.0);
         dw.set_parameter(IMG_ENABLE, value);
         assert_eq!(play(&mut dw, 60, 1.0, 4096), vec![expected; 4096]);
+        assert_eq!(ImgPlayback::read(dw.analysis()).is_some(), enabled);
+
+        // Audition always uses the selected loop, even when Short Loop is off for ordinary notes.
+        dw.reset();
+        dw.set_parameter(IMG_LOOP_LENGTH, 0.375);
+        dw.set_setting(IMG_AUDITION_TIME, 1.0);
+        dw.set_setting(IMG_AUDITION, 61.0);
+        render(&mut dw, 512);
+        let preview = ImgPlayback::read(dw.analysis());
+        assert_eq!(preview.is_some(), enabled);
+        if let Some(cursor) = preview {
+            assert!(cursor.audition);
+            assert_eq!(cursor.short_loop, Some((0.875, 1.0)));
+        }
+
+        dw.reset();
+        dw.set_parameter(IMG_ENABLE, 1.0);
+        dw.set_parameter(IMG_TIME, 0.25);
+        dw.set_setting(IMG_AUDITION_TIME, 1.0);
+        dw.set_parameter(IMG_SHORT_LOOP, value);
+        assert_eq!(play(&mut dw, 60, 1.0, 1024), vec![expected; 1024]);
+        let cursor = ImgPlayback::read(dw.analysis()).unwrap();
+        assert_eq!(cursor.short_loop, enabled.then_some((0.875, 1.0)));
     }
 }
 

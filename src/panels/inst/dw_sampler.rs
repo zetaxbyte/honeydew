@@ -105,6 +105,7 @@ pub fn panel() -> Option<Panel> {
                     .h(Size::U(1.05)),
                     hstack([
                         knob(61100, "TIME").p(34),
+                        knob(61110, "LEN").p(50),
                         knob(61200, "F SPEED").p(35),
                         knob(61210, "sharp").p(41),
                     ])
@@ -143,7 +144,7 @@ const STRIP: Row = row(
 const LFO: &str = "Hertz · One Shot · Tmp Sync";
 
 #[cfg(test)]
-const IMAGE_ROWS: [Row; 17] = [
+const IMAGE_ROWS: [Row; 18] = [
     row(60000, Widget::Display, "", [0.0, 5.49, 11.30, 5.50])
         .p(34)
         .w(Size::Flex(2.0)),
@@ -160,16 +161,17 @@ const IMAGE_ROWS: [Row; 17] = [
     row(61010, Widget::Knob, "smooth", [11.30, 6.14, 1.89, 1.05]).p(38),
     row(61020, Widget::Knob, "C SPEED", [13.19, 6.14, 1.88, 1.05]).p(39),
     row(61030, Widget::MenuButton, "", [15.07, 6.14, 1.89, 1.05]).p(40),
-    row(61100, Widget::Knob, "TIME", [11.30, 7.19, 1.89, 1.15]).p(34),
-    row(61200, Widget::Knob, "F SPEED", [13.19, 7.19, 1.88, 1.15]).p(35),
-    row(61210, Widget::Knob, "sharp", [15.07, 7.19, 1.89, 1.15]).p(41),
+    row(61100, Widget::Knob, "TIME", [11.30, 7.19, 1.42, 1.15]).p(34),
+    row(61110, Widget::Knob, "LEN", [12.72, 7.19, 1.41, 1.15]).p(50),
+    row(61200, Widget::Knob, "F SPEED", [14.13, 7.19, 1.41, 1.15]).p(35),
+    row(61210, Widget::Knob, "sharp", [15.54, 7.19, 1.42, 1.15]).p(41),
     row(62010, Widget::MenuButton, "", [11.30, 8.34, 1.89, 1.35]).p(42),
-    row(62020, Widget::Knob, "SCALE", [13.19, 8.34, 1.88, 1.35]).p(43),
+    row(62020, Widget::Knob, "GAIN SCALE", [13.19, 8.34, 1.88, 1.35]).p(43),
     row(62200, Widget::Knob, "MIX", [15.07, 8.34, 1.89, 1.35]).p(37),
     row(63010, Widget::MenuButton, "", [11.30, 9.69, 1.89, 0.65]).p(44),
     row(63020, Widget::MenuButton, "", [11.30, 10.34, 1.89, 0.65]).p(45),
-    row(62100, Widget::Knob, "SCALE", [13.19, 9.69, 1.88, 1.30]).p(36),
-    row(63040, Widget::Knob, "FORM", [15.07, 9.69, 1.26, 1.30])
+    row(62100, Widget::Knob, "F SCALE", [13.19, 9.69, 1.88, 1.30]).p(36),
+    row(63040, Widget::Knob, "FORM SHIFT", [15.07, 9.69, 1.26, 1.30])
         .p(46)
         .w(Size::Flex(2.0)),
     row(63050, Widget::Knob, "mix", [16.33, 9.69, 0.63, 1.30]).p(47),
@@ -232,6 +234,7 @@ pub const REFERENCE: Reference = Reference {
                 IMAGE_ROWS[14],
                 IMAGE_ROWS[15],
                 IMAGE_ROWS[16],
+                IMAGE_ROWS[17],
             ],
             ..Case::DEFAULT
         },
@@ -262,6 +265,7 @@ pub const REFERENCE: Reference = Reference {
                 IMAGE_ROWS[14],
                 IMAGE_ROWS[15],
                 IMAGE_ROWS[16],
+                IMAGE_ROWS[17],
             ],
             ..Case::DEFAULT
         },
@@ -293,6 +297,7 @@ pub const REFERENCE: Reference = Reference {
                 IMAGE_ROWS[14],
                 IMAGE_ROWS[15],
                 IMAGE_ROWS[16],
+                IMAGE_ROWS[17],
             ],
             ..Case::DEFAULT
         },
@@ -323,6 +328,7 @@ pub const REFERENCE: Reference = Reference {
                 IMAGE_ROWS[14],
                 IMAGE_ROWS[15],
                 IMAGE_ROWS[16],
+                IMAGE_ROWS[17],
             ],
             ..Case::DEFAULT
         },
@@ -366,6 +372,7 @@ pub const REFERENCE: Reference = Reference {
                 IMAGE_ROWS[14],
                 IMAGE_ROWS[15],
                 IMAGE_ROWS[16],
+                IMAGE_ROWS[17],
             ],
             ..Case::DEFAULT
         },
@@ -410,6 +417,7 @@ pub const REFERENCE: Reference = Reference {
                 IMAGE_ROWS[14],
                 IMAGE_ROWS[15],
                 IMAGE_ROWS[16],
+                IMAGE_ROWS[17],
             ],
             ..Case::DEFAULT
         },
@@ -456,6 +464,7 @@ pub const REFERENCE: Reference = Reference {
                 IMAGE_ROWS[14],
                 IMAGE_ROWS[15],
                 IMAGE_ROWS[16],
+                IMAGE_ROWS[17],
             ],
             ..Case::DEFAULT
         },

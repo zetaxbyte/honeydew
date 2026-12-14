@@ -269,7 +269,8 @@ mod tests {
     use honeydew_audio::ProcessContext;
     use honeydew_audio::device::AudioRenderer;
     use honeydew_audio::dw_sampler::{
-        IMG_AUDITION, IMG_AUDITION_TIME, IMG_ENABLE, IMG_SHORT_LOOP, IMG_TIME, ImgPlayback,
+        IMG_AUDITION, IMG_AUDITION_TIME, IMG_ENABLE, IMG_LOOP_LENGTH, IMG_SHORT_LOOP, IMG_TIME,
+        ImgPlayback,
     };
     use honeydew_audio::instrument::Instrument;
 
@@ -555,17 +556,36 @@ mod tests {
         let held = cursor(&engine).unwrap();
         assert!(held.audition);
         assert!((held.position - 0.625).abs() < 0.001);
+        engine.set_param(1, id, IMG_LOOP_LENGTH as i32, 0.375); // 125 ms
+        render(&mut engine, 0.1);
+        let resized = cursor(&engine).unwrap();
+        assert!(resized.audition);
+        let (start, end) = resized.short_loop.unwrap();
+        assert!((end - start - 0.125).abs() < 0.001);
         engine.set_setting(1, id, IMG_AUDITION, 0.0);
         render(&mut engine, 0.1);
         let resumed = cursor(&engine).unwrap();
         assert!(!resumed.audition);
-        assert_eq!(resumed.short_loop, held.short_loop);
+        assert_eq!(resumed.short_loop, resized.short_loop);
+
+        // Stop reapplies the saved parameters. Restarting should still play the highlighted selection.
+        engine.stop();
+        engine.seek(0);
+        engine.play();
+        render(&mut engine, 0.1);
+        let restarted = cursor(&engine).unwrap();
+        assert!(!restarted.audition);
+        assert_eq!(restarted.short_loop, resized.short_loop);
+        engine.set_param(1, id, IMG_TIME as i32, 0.125);
+        render(&mut engine, 0.1);
+        let (start, end) = cursor(&engine).unwrap().short_loop.unwrap();
+        assert!((start - 0.125).abs() < 0.001 && (end - 0.25).abs() < 0.001);
 
         engine.set_param(1, id, -2, 0.0); // Bypass while the note is still held.
         render(&mut engine, 0.1);
         assert!(cursor(&engine).is_none());
         engine.set_param(1, id, -2, 1.0);
-        render(&mut engine, 1.5);
+        render(&mut engine, 2.5);
         assert!(cursor(&engine).is_none());
     }
 

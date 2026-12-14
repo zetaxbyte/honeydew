@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use honeydew_audio::ProcessContext;
 use honeydew_audio::dw_sampler::{
-    DwSampler, DwZone, IMG_ENABLE, IMG_MIX, IMG_SCALE, IMG_SHORT_LOOP, IMG_SPEED, IMG_TIME,
-    ImgPlayback,
+    DwSampler, DwZone, IMG_ENABLE, IMG_LOOP_LENGTH, IMG_MIX, IMG_SCALE, IMG_SHORT_LOOP, IMG_SPEED,
+    IMG_TIME, ImgPlayback,
 };
 use honeydew_audio::dwp::{Midi, Zone};
 use honeydew_audio::flac_writer::flac;
@@ -539,5 +539,58 @@ fn dw_selected_quarter_second_loops_match_ram_across_ring_capacity_and_at_the_sa
             };
             assert_same_frames(&capture(disk.clone()), &capture(ram.clone()));
         }
+    }
+}
+
+#[test]
+fn dw_img_live_loop_edits_keep_streamed_sound_and_cursor_aligned_with_ram() {
+    use honeydew_audio::dw_sampler::IMG_SMOOTH;
+
+    let path = long_flac("dw-img-loop-edits.flac", 3);
+    let (ram, disk, _) = both(&path, &[0]);
+    for reverse in [false, true] {
+        let capture = |sample: Pcm| {
+            let zone = Zone {
+                root: 60,
+                ..Zone::default()
+            };
+            let mut dw =
+                DwSampler::new(RATE as f32, vec![DwZone { zone, sample }], Midi::default());
+            dw.set_parameter(8, f32::from(reverse));
+            dw.set_parameter(IMG_ENABLE, 1.0);
+            dw.set_parameter(IMG_SHORT_LOOP, 1.0);
+            dw.note_on(60, 1.0, 0.5);
+            let mut audio = Vec::new();
+            let mut cursors = Vec::new();
+            // Start beyond the cached head, move the window with the source frozen, then resize
+            // across ring capacity and finally below one analysis window (750 source frames).
+            for (length, time, speed, smooth, blocks, frames) in [
+                (0.375, 0.5, 0.5, 0.0, 26, 6000.0),
+                (0.375, 0.3, 0.0, 0.4, 16, 6000.0),
+                (0.625, 0.5, 1.0, 0.0, 26, 24_000.0),
+                (0.0, 0.375, 0.5, 0.0, 10, 750.0),
+            ] {
+                dw.set_parameter(IMG_LOOP_LENGTH, length);
+                dw.set_parameter(IMG_TIME, time);
+                dw.set_parameter(IMG_SPEED, speed);
+                dw.set_parameter(IMG_SMOOTH, smooth);
+                for _ in 0..blocks {
+                    let (mut left, mut right) = ([0.0; 256], [0.0; 256]);
+                    dw.process(&mut left, &mut right, context());
+                    audio.extend(left.into_iter().zip(right).flat_map(|(l, r)| [l, r]));
+                    let cursor = ImgPlayback::read(dw.analysis()).unwrap();
+                    let (start, end) = cursor.short_loop.unwrap();
+                    assert!((start..end).contains(&cursor.position), "{cursor:?}");
+                    assert!(((end - start) * 144_000.0 - frames).abs() < 0.1);
+                    cursors.push(cursor);
+                }
+            }
+            assert!(dw.img_rings().all(|r| r.underruns() == 0));
+            (audio, cursors)
+        };
+        let (whole, expected) = capture(ram.clone());
+        let (streamed, actual) = capture(disk.clone());
+        assert_same(&streamed, &whole);
+        assert_eq!(actual, expected);
     }
 }

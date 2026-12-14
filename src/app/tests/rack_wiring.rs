@@ -2381,6 +2381,7 @@ fn dw_img_controls_edit_the_same_sampler_live_without_rebuilding_its_sample() {
     rig.take();
     for (control, param) in [
         (61100_u32, 34),
+        (61110, 50),
         (61200, 35),
         (62100, 36),
         (62200, 37),
@@ -2464,11 +2465,12 @@ fn dw_img_controls_edit_the_same_sampler_live_without_rebuilding_its_sample() {
         rack().contains(rect.center()),
         "IMG mode is reachable: {rect:?}"
     );
-    let img_settings = dw_module(&rig).params[34..48].to_vec();
+    let img_settings = dw_module(&rig).params;
     for value in [0.0, 1.0] {
         rig.click(rect.center());
         assert_eq!(dw_module(&rig).params[48], value);
-        assert_eq!(dw_module(&rig).params[34..48], img_settings);
+        assert_eq!(dw_module(&rig).params[34..48], img_settings[34..48]);
+        assert_eq!(dw_module(&rig).params[49..], img_settings[49..]);
         let sent = rig.take();
         assert!(
             sent.iter()
@@ -2480,6 +2482,17 @@ fn dw_img_controls_edit_the_same_sampler_live_without_rebuilding_its_sample() {
                 .all(|command| !command.starts_with("ReplaceSong")),
             "{sent:?}"
         );
+    }
+    // A single tap flips the audible state even between the two endpoints of an automation ramp.
+    for (control, param) in [(60001_u32, 48), (60002, 49)] {
+        let toggle = rack_id(DW).with(("module panel", id)).with(control);
+        for (raw, expected) in [(0.25, 1.0), (0.5, 0.0)] {
+            rig.app.song.channels[DW].rack.modules[0].params[param] = raw;
+            rig.frame(vec![]);
+            assert_eq!(dw_module(&rig).params[param], raw);
+            rig.click_id(toggle);
+            assert_eq!(dw_module(&rig).params[param], expected);
+        }
     }
     assert_eq!(dw_module(&rig).file.custom_data, source);
     assert_eq!(rig.app.history.steps(), steps);

@@ -8,7 +8,10 @@ use eframe::egui::{
     Align2, Color32, ColorImage, Id, Pos2, Rect, Sense, Stroke, TextureHandle, TextureOptions, Ui,
     pos2, vec2,
 };
-use honeydew_audio::dw_sampler::{IMG_ENABLE, IMG_TIME, ImgPlayback};
+use honeydew_audio::dw_sampler::{
+    IMG_ENABLE, IMG_LOOP_LENGTH, IMG_SHORT_LOOP, IMG_TIME, ImgPlayback, img_loop_range,
+    img_loop_seconds,
+};
 use honeydew_audio::dwp::{Cstm, Zone};
 use honeydew_audio::sample::SampleData;
 use honeydew_audio::sample_image::{self, HEIGHT, Image, WIDTH};
@@ -31,7 +34,7 @@ const HOLD_SECONDS: f64 = 0.25;
 pub(crate) fn held_time(ui: &Ui, module: &ModuleInstance) -> Option<f32> {
     if module.type_id != 1
         || module.minimized
-        || module.params.get(IMG_ENABLE).is_some_and(|&v| v == 0.0)
+        || module.params.get(IMG_ENABLE).is_some_and(|&v| v < 0.5)
         || ui.input(crate::ui::focus_lost)
     {
         return None;
@@ -107,7 +110,7 @@ struct Posted {
     source: SourceRef,
     identity: SourceId,
     label: String,
-    seconds: f32,
+    sample_rate: u32,
     load: Arc<Mutex<Load>>,
     texture: Option<(TextureHandle, bool, usize)>,
     detail: Option<Detail>,
@@ -315,7 +318,7 @@ pub(crate) fn post_image(
                 source: SourceRef::of(pcm),
                 identity,
                 label: source_label(module, samples, pcm, index, zones.len()),
-                seconds: end.saturating_sub(start) as f32 / pcm.sample_rate().max(1) as f32,
+                sample_rate: pcm.sample_rate().max(1),
                 load: Arc::new(Mutex::new(Load::Waiting)),
                 texture: None,
                 detail: None,
@@ -461,6 +464,8 @@ struct View {
     scrubbed: bool,
     holding: bool,
     held_time: Option<f32>,
+    /// Last audition position and the saved Time it temporarily overrides for Short Loop.
+    loop_anchor: Option<(f32, f32)>,
     frame: u64,
     hz: bool,
     plane: usize,
@@ -475,6 +480,7 @@ impl Default for View {
             scrubbed: false,
             holding: false,
             held_time: None,
+            loop_anchor: None,
             frame: 0,
             hz: true,
             plane: 0,
@@ -483,6 +489,21 @@ impl Default for View {
 }
 
 impl View {
+    fn selection(&mut self, time: f32, short: bool) -> f32 {
+        if let Some(held) = self.held_time {
+            self.loop_anchor = Some((held, time));
+            return held;
+        }
+        if let Some((anchor, saved)) = self.loop_anchor {
+            if saved != time {
+                self.loop_anchor = None;
+            } else if short {
+                return anchor;
+            }
+        }
+        time
+    }
+
     fn fit(&mut self) {
         self.uv = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
     }
@@ -707,66 +728,100 @@ fn frequency_ticks(image: &Image, view: &View, plot: Rect, spacing: f32) -> Vec<
     ticks
 }
 
-/// Reprojects the analysed logarithmic rows to the selected axis. Gain is level brightness, Freq colours those
-/// same bins by frequency, and All combines the frequency colour with the teal gain plane. No new FFT is needed.
+/// Gain reprojects the analysed logarithmic bands. Freq draws measured peaks on the selected axis.
+/// All overlays the measured peaks on Gain. The same source analysis serves all three planes.
 fn display_image(image: &Image, view: &View) -> ColorImage {
-    let mut out = color_image(image, DARK, TEAL);
-    for y in 0..HEIGHT {
-        let fraction = y as f32 / (HEIGHT - 1) as f32;
-        let project = |fraction: f32| {
-            let hz = image.high_hz - fraction.clamp(0.0, 1.0) * (image.high_hz - image.low_hz);
-            ((1.0 - (hz / image.low_hz).ln() / (image.high_hz / image.low_hz).ln())
-                * (HEIGHT - 1) as f32)
-                .clamp(0.0, (HEIGHT - 1) as f32)
-        };
-        let source_y = if view.hz { project(fraction) } else { y as f32 };
-        let a = source_y.floor() as usize;
-        let b = (a + 1).min(HEIGHT - 1);
-        // A linear row can contain several logarithmic bins. Retain their peak instead of losing narrow
-        // low-frequency harmonics between row centres when switching from Oct to Hz.
-        let range = if view.hz {
-            project(fraction - 0.5 / (HEIGHT - 1) as f32).round() as usize
-                ..=project(fraction + 0.5 / (HEIGHT - 1) as f32).round() as usize
-        } else {
-            a..=a
-        };
-        for x in 0..WIDTH {
-            let level = if *range.end() > *range.start() {
-                range
-                    .clone()
-                    .map(|row| image.levels[row * WIDTH + x])
-                    .max()
-                    .unwrap_or(0) as f32
-            } else {
-                f32::from(image.levels[a * WIDTH + x])
-                    + (f32::from(image.levels[b * WIDTH + x])
-                        - f32::from(image.levels[a * WIDTH + x]))
-                        * source_y.fract()
+    let mut out = if view.plane == 1 {
+        ColorImage::new([WIDTH, HEIGHT], vec![DARK; WIDTH * HEIGHT])
+    } else {
+        color_image(image, DARK, TEAL)
+    };
+    if view.plane != 1 && view.hz {
+        for y in 0..HEIGHT {
+            let fraction = y as f32 / (HEIGHT - 1) as f32;
+            let project = |fraction: f32| {
+                let hz = image.high_hz - fraction.clamp(0.0, 1.0) * (image.high_hz - image.low_hz);
+                ((1.0 - (hz / image.low_hz).ln() / (image.high_hz / image.low_hz).ln())
+                    * (HEIGHT - 1) as f32)
+                    .clamp(0.0, (HEIGHT - 1) as f32)
             };
-            let mut bright = TEAL.to_array();
-            if view.plane != 0 {
-                // A fixed cool-to-warm frequency palette. Darkness still denotes absent sample energy.
-                let frequency = 1.0 - source_y / (HEIGHT - 1) as f32;
-                let color = [
-                    80.0 + 170.0 * frequency,
-                    230.0 - 120.0 * frequency,
-                    240.0 - 160.0 * frequency,
-                ];
-                for c in 0..3 {
-                    bright[c] = if view.plane == 1 {
-                        color[c] as u8
-                    } else {
-                        ((f32::from(bright[c]) + color[c]) * 0.5) as u8
-                    };
-                }
+            let source_y = project(fraction);
+            let a = source_y.floor() as usize;
+            let b = (a + 1).min(HEIGHT - 1);
+            // A linear row can contain several logarithmic bins. Retain their peak instead of losing narrow
+            // low-frequency harmonics between row centres when switching from Oct to Hz.
+            let range = project(fraction - 0.5 / (HEIGHT - 1) as f32).round() as usize
+                ..=project(fraction + 0.5 / (HEIGHT - 1) as f32).round() as usize;
+            for x in 0..WIDTH {
+                let level = if *range.end() > *range.start() {
+                    range
+                        .clone()
+                        .map(|row| image.levels[row * WIDTH + x])
+                        .max()
+                        .unwrap_or(0) as f32
+                } else {
+                    f32::from(image.levels[a * WIDTH + x])
+                        + (f32::from(image.levels[b * WIDTH + x])
+                            - f32::from(image.levels[a * WIDTH + x]))
+                            * source_y.fract()
+                };
+                let dark = DARK.to_array();
+                let rgb: [u8; 3] = std::array::from_fn(|c| {
+                    (f32::from(dark[c])
+                        + level / 255.0 * (f32::from(TEAL.to_array()[c]) - f32::from(dark[c])))
+                        as u8
+                });
+                out.pixels[y * WIDTH + x] = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
             }
-            let dark = DARK.to_array();
-            let rgb: [u8; 3] = std::array::from_fn(|c| {
-                (f32::from(dark[c]) + level / 255.0 * (f32::from(bright[c]) - f32::from(dark[c])))
-                    as u8
-            });
-            out.pixels[y * WIDTH + x] = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
         }
+    }
+    if view.plane == 0 {
+        return out;
+    }
+
+    // Move each measured source peak to its actual location on the selected axis. A source band can be wider
+    // than one display row, so retain the loudest contributor when several source bands land on one pixel.
+    let mut levels = vec![0_u8; WIDTH * HEIGHT];
+    let mut frequencies = vec![0.0_f32; WIDTH * HEIGHT];
+    for source_y in 0..HEIGHT {
+        for x in 0..WIDTH {
+            let source = source_y * WIDTH + x;
+            let frequency = image.frequencies[source];
+            let level = image.levels[source];
+            if !frequency.is_finite() || frequency <= 0.0 || level == 0 {
+                continue;
+            }
+            let target_y = (view.frequency_y(image, frequency) * (HEIGHT - 1) as f32)
+                .round()
+                .clamp(0.0, (HEIGHT - 1) as f32) as usize;
+            let target = target_y * WIDTH + x;
+            if level > levels[target] {
+                levels[target] = level;
+                frequencies[target] = frequency;
+            }
+        }
+    }
+
+    let dark = DARK.to_array();
+    let span = (image.high_hz / image.low_hz).ln();
+    for (index, &level) in levels.iter().enumerate() {
+        if level == 0 {
+            continue;
+        }
+        // Use the same colour for a measured frequency on either axis.
+        let f = ((frequencies[index] / image.low_hz).ln() / span).clamp(0.0, 1.0);
+        let color = [80.0 + 170.0 * f, 230.0 - 120.0 * f, 240.0 - 160.0 * f];
+        let base = out.pixels[index].to_array();
+        let rgb: [u8; 3] = std::array::from_fn(|c| {
+            let peak =
+                f32::from(dark[c]) + f32::from(level) / 255.0 * (color[c] - f32::from(dark[c]));
+            if view.plane == 1 {
+                peak as u8
+            } else {
+                (0.5 * (f32::from(base[c]) + peak)) as u8
+            }
+        });
+        out.pixels[index] = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
     }
     out
 }
@@ -960,7 +1015,9 @@ pub(super) fn spectrum(
     }
     let mut changed = Vec::new();
     view.held_time = None;
-    let enabled = module.params.get(IMG_ENABLE).is_none_or(|&v| v != 0.0);
+    let enabled = module.params.get(IMG_ENABLE).is_none_or(|&v| v >= 0.5);
+    let short = enabled && module.params.get(IMG_SHORT_LOOP).is_some_and(|&v| v >= 0.5);
+    let reverse = module.params.get(8).is_some_and(|&v| v != 0.0);
     let playback = crate::panels::fx::live_analysis(ui, module.instance_id)
         .and_then(|slab| ImgPlayback::read(&slab))
         .filter(|play| {
@@ -974,7 +1031,6 @@ pub(super) fn spectrum(
         let _ = ui.interact(plot, widget, Sense::click_and_drag());
         let (pointer, selected, hold) = view.touch(ui, widget, plot, u, enabled);
         let uv = view.uv;
-        let reverse = module.params.get(8).is_some_and(|&v| v != 0.0);
         let source_time = |pointer: Pos2| {
             let fraction = (uv.left()
                 + ((pointer.x - plot.left()) / plot.width()).clamp(0.0, 1.0) * uv.width())
@@ -1065,36 +1121,67 @@ pub(super) fn spectrum(
             Stroke::new(t * 0.5, TEXT.gamma_multiply(0.18)),
         );
     }
+    let time = view.selection(
+        module
+            .params
+            .get(TIME)
+            .copied()
+            .unwrap_or_default()
+            .clamp(0.0, 1.0),
+        short,
+    );
+    let overlay = painter.with_clip_rect(plot);
+    let x =
+        |fraction: f32| plot.left() + (fraction - view.uv.left()) / view.uv.width() * plot.width();
+    let region = if let Some(play) = playback {
+        play.short_loop
+    } else if ready.is_some()
+        && (short || view.held_time.is_some())
+        && let Some(posted) = &posted
+    {
+        let frames = posted.source_range().len();
+        let length = module.params.get(IMG_LOOP_LENGTH).copied().unwrap_or(0.5);
+        let region = img_loop_range(
+            frames,
+            posted.sample_rate,
+            time,
+            reverse,
+            img_loop_seconds(length),
+        );
+        (!region.is_empty()).then(|| {
+            (
+                region.start as f32 / frames as f32,
+                region.end as f32 / frames as f32,
+            )
+        })
+    } else {
+        None
+    };
+    if let Some((start, end)) = region {
+        let region = Rect::from_x_y_ranges(x(start)..=x(end), plot.y_range());
+        overlay.rect_filled(region, 0.0, TEAL.gamma_multiply(0.13));
+        for edge in [region.left(), region.right()] {
+            overlay.vline(
+                edge,
+                plot.y_range(),
+                Stroke::new(t, TEAL.gamma_multiply(0.8)),
+            );
+        }
+        let visible = region.intersect(plot);
+        if visible.width() >= 0.9 * u {
+            overlay.text(
+                visible.center_top() + vec2(0.0, 0.1 * u),
+                Align2::CENTER_TOP,
+                "LOOP",
+                cx.m.font_id(FontSize::Pt6),
+                TEAL,
+            );
+        }
+    }
     if let Some(play) = playback {
-        // The clock-aligned meter, including wrap, reverse and freeze, owns the position. Never advance it
-        // from the UI clock or write it back to Time (which would seek the voice each paint).
+        // Only the audio clock advances the playhead. Time is never written back on a repaint.
         if ui.is_rect_visible(plot) {
             ui.ctx().request_repaint_after(Duration::from_millis(16));
-        }
-        let overlay = painter.with_clip_rect(plot);
-        let x = |fraction: f32| {
-            plot.left() + (fraction - view.uv.left()) / view.uv.width() * plot.width()
-        };
-        if let Some((start, end)) = play.short_loop {
-            let region = Rect::from_x_y_ranges(x(start)..=x(end), plot.y_range());
-            overlay.rect_filled(region, 0.0, TEAL.gamma_multiply(0.13));
-            for edge in [region.left(), region.right()] {
-                overlay.vline(
-                    edge,
-                    plot.y_range(),
-                    Stroke::new(t, TEAL.gamma_multiply(0.8)),
-                );
-            }
-            let visible = region.intersect(plot);
-            if visible.width() >= 0.9 * u {
-                overlay.text(
-                    visible.center_top() + vec2(0.0, 0.1 * u),
-                    Align2::CENTER_TOP,
-                    "LOOP",
-                    cx.m.font_id(FontSize::Pt6),
-                    TEAL,
-                );
-            }
         }
         let cursor = x(play.position);
         overlay.vline(
@@ -1103,25 +1190,9 @@ pub(super) fn spectrum(
             Stroke::new(3.5 * t, Color32::from_black_alpha(140)),
         );
         overlay.vline(cursor, plot.y_range(), Stroke::new(1.8 * t, PLAYHEAD));
-    } else if ready.is_some() {
-        let time = view.held_time.unwrap_or_else(|| {
-            module
-                .params
-                .get(TIME)
-                .copied()
-                .unwrap_or_default()
-                .clamp(0.0, 1.0)
-        });
-        let reverse = module.params.get(8).is_some_and(|&v| v != 0.0);
+    } else if ready.is_some() && region.is_none() {
         let fraction = if reverse { 1.0 - time } else { time };
-        let x = plot.left() + (fraction - view.uv.left()) / view.uv.width() * plot.width();
-        if x >= plot.left() && x <= plot.right() {
-            painter.vline(
-                x,
-                plot.y_range(),
-                Stroke::new(if view.held_time.is_some() { 2.0 * t } else { t }, TEAL),
-            );
-        }
+        overlay.vline(x(fraction), plot.y_range(), Stroke::new(t, TEAL));
     }
     let bar = Rect::from_min_max(
         pos2(plot.left(), plot.bottom() + 0.22 * u),
@@ -1150,7 +1221,10 @@ pub(super) fn spectrum(
             painter.text(
                 pos2(x, plot.bottom() + 0.01 * u),
                 align,
-                format!("{:.2} s", posted.seconds * fraction),
+                format!(
+                    "{:.2} s",
+                    posted.source_range().len() as f32 * fraction / posted.sample_rate as f32
+                ),
                 cx.m.font_id(FontSize::Pt6),
                 TEXT,
             );
@@ -1200,7 +1274,7 @@ mod tests {
                 zone: 0,
             },
             label: "Selected.wav".into(),
-            seconds: 2048.0 / 48_000.0,
+            sample_rate: 48_000,
             load: Arc::new(Mutex::new(Load::Ready(Arc::new(image)))),
             texture: None,
             detail: None,
@@ -1360,6 +1434,20 @@ mod tests {
             pos,
             force: None,
         }
+    }
+
+    #[test]
+    fn short_loop_remembers_the_audition_until_a_saved_time_edit() {
+        let mut view = View {
+            held_time: Some(0.75),
+            ..Default::default()
+        };
+        assert_eq!(view.selection(0.25, false), 0.75);
+        view.held_time = None;
+        assert_eq!(view.selection(0.25, false), 0.25);
+        assert_eq!(view.selection(0.25, true), 0.75);
+        assert_eq!(view.selection(0.5, true), 0.5);
+        assert_eq!(view.selection(0.25, true), 0.25);
     }
 
     #[test]
@@ -1711,6 +1799,7 @@ mod tests {
     fn frequency_labels_stay_separated_and_do_not_move_during_time_zoom() {
         let image = Image {
             levels: Vec::new(),
+            frequencies: Vec::new(),
             low_hz: 50.0,
             high_hz: 24_000.0,
         };
@@ -1796,7 +1885,7 @@ mod tests {
         let (_pcm, posted) = ready_posted();
         let mut module = ModuleInstance::new(1, 2);
         module.params.resize(49, 0.0);
-        module.params[48] = 0.0;
+        module.params[48] = 0.25;
         module.params[TIME] = 0.17;
         let mut screen = Offscreen::new();
         let mut state = PanelState::default();
@@ -1817,7 +1906,7 @@ mod tests {
         screen.frame(vec![], &mut draw);
         screen.drag(plot.center(), &[vec2(plot.width() * 0.2, 0.0)], &mut draw);
         assert_eq!(module.params[TIME], 0.17);
-        module.params[48] = 0.25;
+        module.params[48] = 0.5;
         let mut changed = Vec::new();
         let mut draw = |ui: &mut Ui, cx: &UiCtx| {
             let edits =
@@ -1829,7 +1918,7 @@ mod tests {
         assert_eq!(
             changed,
             [TIME],
-            "all nonzero enable values follow the native toggle law"
+            "IMG editing starts at the same midpoint as audio"
         );
     }
 
@@ -1838,8 +1927,11 @@ mod tests {
         let mut levels = vec![0; WIDTH * HEIGHT];
         let source_row = HEIGHT / 2;
         levels[source_row * WIDTH..(source_row + 1) * WIDTH].fill(255);
+        let mut frequencies = vec![0.0; WIDTH * HEIGHT];
+        frequencies[source_row * WIDTH..(source_row + 1) * WIDTH].fill(3000.0);
         let image = Image {
             levels,
+            frequencies,
             low_hz: 50.0,
             high_hz: 24_000.0,
         };
@@ -1853,12 +1945,35 @@ mod tests {
         assert_eq!(octave_pixels.pixels[0], DARK);
         let hz_pixels = display_image(&image, &hz);
         assert_ne!(hz_pixels.pixels, octave_pixels.pixels);
+        assert_eq!(hz_pixels.pixels[0], DARK);
         for freq in [100.0, 1000.0, 10_000.0] {
             assert!((0.0..=1.0).contains(&hz.frequency_y(&image, freq)));
             assert!((0.0..=1.0).contains(&octave.frequency_y(&image, freq)));
         }
-        let colour = display_image(&image, &View { plane: 1, ..octave });
-        assert_ne!(colour.pixels[source_row * WIDTH], TEAL);
+        let freq_octave = View { plane: 1, ..octave };
+        let octave_row =
+            (freq_octave.frequency_y(&image, 3000.0) * (HEIGHT - 1) as f32).round() as usize;
+        let octave_freq_pixels = display_image(&image, &freq_octave);
+        assert_ne!(octave_freq_pixels.pixels[octave_row * WIDTH], DARK);
+        assert_eq!(octave_freq_pixels.pixels[source_row * WIDTH], DARK);
+        let freq_hz = View { plane: 1, ..hz };
+        let hz_row = (freq_hz.frequency_y(&image, 3000.0) * (HEIGHT - 1) as f32).round() as usize;
+        let hz_freq_pixels = display_image(&image, &freq_hz);
+        assert_ne!(hz_freq_pixels.pixels[hz_row * WIDTH], DARK);
+        assert_eq!(hz_freq_pixels.pixels[0], DARK);
+        assert_eq!(
+            octave_freq_pixels.pixels[octave_row * WIDTH],
+            hz_freq_pixels.pixels[hz_row * WIDTH]
+        );
+        let colour = display_image(
+            &image,
+            &View {
+                plane: 2,
+                ..freq_octave
+            },
+        );
+        assert_ne!(colour.pixels[octave_row * WIDTH], DARK);
+        assert_eq!(colour.pixels[source_row * WIDTH], TEAL);
         assert_eq!(
             colour.pixels[0], DARK,
             "empty sample bins stay dark in the frequency plane"
@@ -1889,6 +2004,7 @@ mod tests {
         levels[1] = 255;
         let image = Image {
             levels,
+            frequencies: vec![0.0; WIDTH * HEIGHT],
             low_hz: 20.0,
             high_hz: 24_000.0,
         };
@@ -1999,7 +2115,7 @@ mod tests {
                 zone: 0,
             },
             label: "Selected.wav".into(),
-            seconds: 2048.0 / 48_000.0,
+            sample_rate: 48_000,
             load: Arc::new(Mutex::new(Load::Ready(Arc::new(image)))),
             texture: None,
             detail: None,

@@ -19,7 +19,7 @@ const OVERVIEW: [(u16, &str, &str, usize, &[&str]); 8] = [
         1,
         "DW Sampler",
         "DW Sampler",
-        50,
+        51,
         &["SAMPLE", "FILTER", "FLT ENV", "FRQ ENV", "LFO"],
     ),
     (
@@ -237,9 +237,9 @@ fn rows_names_defaults_and_kinds() {
             ),
         }
     }
-    // The original table excludes the SoundFont Player and Honeydew's sixteen appended DW IMG controls.
+    // The original table excludes the SoundFont Player and Honeydew's appended DW IMG controls.
     let tabled: usize = OVERVIEW.iter().filter(|o| o.0 != 52).map(|o| o.3).sum();
-    assert_eq!(ROWS.len(), tabled - 16);
+    assert_eq!(ROWS.len(), tabled - 17);
     for &(id, idx, want) in KIND_NOTES {
         let row = ROWS.iter().find(|r| (r.0, r.1) == (id, idx));
         let row = row.unwrap_or_else(|| panic!("kind note for a missing row {id}/{idx}"));
@@ -827,6 +827,7 @@ fn dw_sampler_lfo_attack_follows_the_sample_rate() {
 
 #[test]
 fn dw_sampler_img_controls_start_enabled_and_show_their_spectral_ratios() {
+    assert_eq!(spec(1).params.len(), honeydew_audio::dw_sampler::PARAMS);
     let img = &spec(1).params[34..];
     assert_eq!(
         img.iter().map(|p| (p.name, p.default)).collect::<Vec<_>>(),
@@ -847,6 +848,7 @@ fn dw_sampler_img_controls_start_enabled_and_show_their_spectral_ratios() {
             ("IMG Form Mix", 0.0),
             ("IMG Enable", 1.0),
             ("IMG Short Loop", 0.0),
+            ("IMG Loop Length", 0.5),
         ]
     );
     for p in [34, 37, 47] {
@@ -874,8 +876,14 @@ fn dw_sampler_img_controls_start_enabled_and_show_their_spectral_ratios() {
     for p in img {
         assert_eq!(p.automation_text(p.default), p.display_text(p.default));
     }
-    assert_eq!(spec(1).params[48].kind, ParamKind::Toggle);
-    assert_eq!([0.0, 1.0].map(|v| text(1, 48, v)), ["Off", "On"]);
+    for p in [48, 49] {
+        assert_eq!(spec(1).params[p].kind, ParamKind::Toggle);
+        assert_eq!([0.25, 0.5].map(|v| text(1, p, v)), ["Off", "On"]);
+    }
+    assert_eq!(
+        [0.0, 0.25, 0.5, 0.75, 1.0].map(|v| text(1, 50, v)),
+        ["15.6 ms", "62.5 ms", "250 ms", "1.00 s", "4.00 s"]
+    );
 }
 
 #[test]
